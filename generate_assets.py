@@ -929,94 +929,110 @@ def synth_sfx():
     return clips
 
 # =========================================================================
-# 32x32 4bpp NINTENDO DS ROM ICON (icon.bmp -> SV-001 Slug Tank Emblem!)
+# 32x32 4bpp NINTENDO DS ROM ICON (STRICTLY <= 14 COLORS FOR NDSTOOL v2.0.2!)
 # =========================================================================
 def build_ds_icon():
-    PAL = [
-        (255,   0, 255), # 0: transparent outer corners
-        ( 18,  22,  30), # 1: dark border outline
-        ( 34,  48,  66), # 2: dark steel sky
-        ( 52,  82, 114), # 3: mid sky
-        (232,  76,  38), # 4: explosion orange-red
-        (255, 198,  52), # 5: gold trim / flame
-        (255, 246, 178), # 6: white-gold highlight
-        ( 74,  86,  98), # 7: tank dark steel
-        (132, 148, 166), # 8: tank mid steel
-        (194, 212, 228), # 9: tank bright highlight
-        ( 46,  50,  56), # 10: tread dark
-        ( 98, 106, 116), # 11: tread wheels
-        (196,  42,  42), # 12: crimson star / emblem
-        ( 86, 108,  62), # 13: olive ground
-        (146, 104,  54), # 14: bronze border shadow
-        (244, 250, 255), # 15: pure white
-    ]
-    g = [[0] * 32 for _ in range(32)]
-    def fill_box(y0, y1, x0, x1, col):
-        for yy in range(y0, y1):
-            for xx in range(x0, x1):
-                g[yy][xx] = col
+    """
+    Generates a crisp 32x32 4bpp BMP icon rendered from the REAL Nano Banana SV-001 Tank
+    with strictly <= 14 unique colors (index 0 = magenta corner key, indices 1..13 = art).
+    Even if BlocksDS ndstool v2.0.2 shifts the palette to reserve index 0 for transparency,
+    14 + 1 = 15 <= 16 colors, so it NEVER fails with 'too many colors (frame 0)'.
+    """
+    canvas = Image.new("RGBA", (32, 32), (24, 38, 58, 255))
+    d = ImageDraw.Draw(canvas, "RGBA")
+    # Sky & explosion glow gradient
+    d.rectangle([0, 0, 31, 13], fill=(32, 54, 86, 255))
+    d.rectangle([0, 14, 31, 22], fill=(64, 96, 128, 255))
+    d.rectangle([0, 23, 31, 31], fill=(74, 94, 52, 255))
+    d.ellipse([4, 4, 24, 22], fill=(232, 88, 32, 255))
+    d.ellipse([8, 7, 20, 18], fill=(255, 208, 64, 255))
 
+    # Composite real Nano Banana SV-001 Tank if available!
+    tk = slice_sheet_4x2("sheet_tank", 28, 28, "bottom", 0.96)
+    if tk:
+        canvas.alpha_composite(tk[0], (2, 2))
+    else:
+        t_fb = paint_metal_slug_tank(0).resize((26, 26), Image.Resampling.LANCZOS)
+        canvas.alpha_composite(t_fb, (3, 3))
+
+    # Crisp gold arcade emblem border
+    d.rectangle([1, 1, 30, 30], outline=(248, 202, 58, 255), width=1)
+    d.rectangle([2, 2, 29, 29], outline=(24, 24, 30, 255), width=1)
+
+    # Quantize visible art to STRICTLY 13 colors (indices 1..13), leaving index 0 for corners
+    # and indices 14..15 completely unused!
+    rgb_im = canvas.convert("RGB")
+    q = rgb_im.quantize(colors=13, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    pal_raw = q.getpalette() or []
+    pal = [(255, 0, 255)]  # index 0: transparent outer corners
+    for i in range(13):
+        r = pal_raw[i * 3] if (i * 3 + 2) < len(pal_raw) else 0
+        g = pal_raw[i * 3 + 1] if (i * 3 + 2) < len(pal_raw) else 0
+        b = pal_raw[i * 3 + 2] if (i * 3 + 2) < len(pal_raw) else 0
+        pal.append((r, g, b))
+    # Pad palette table to 14 entries (biClrUsed=14 -> ndstool always has room for alpha!)
+    q_px = q.load()
+    grid = [[0] * 32 for _ in range(32)]
     for y in range(32):
         for x in range(32):
             dc = min(x + y, (31 - x) + y, x + (31 - y), (31 - x) + (31 - y))
-            if dc < 4:
-                g[y][x] = 0
-            elif x in (0, 31) or y in (0, 31) or dc == 4:
-                g[y][x] = 14 if (x > 16 or y > 16) else 5
-            elif x in (1, 30) or y in (1, 30) or dc == 5:
-                g[y][x] = 6 if (y < 14 and x < 18) else 5
-            elif x in (2, 29) or y in (2, 29) or dc == 6:
-                g[y][x] = 1
+            if dc < 3:
+                grid[y][x] = 0
             else:
-                g[y][x] = 2 if y < 12 else (3 if y < 22 else 13)
-
-    # Fiery explosion burst behind SV-001 tank
-    for y in range(4, 20):
-        for x in range(6, 26):
-            dist = math.hypot(x - 14.0, y - 13.0)
-            if dist < 9.0: g[y][x] = 4
-            if dist < 6.0: g[y][x] = 5
-            if dist < 3.2: g[y][x] = 6
-
-    # Iconic SV-001 Slug Tank Silhouette
-    for y in range(21, 28):
-        for x in range(5, 27):
-            if (x == 5 or x == 26) and (y == 21 or y == 27): continue
-            g[y][x] = 10
-    for wx in (8, 13, 18, 23):
-        fill_box(23, 26, wx, wx + 2, 11)
-    # Rounded hull & turret
-    fill_box(17, 22, 6, 26, 8)
-    fill_box(17, 18, 7, 25, 9)
-    fill_box(20, 22, 7, 25, 7)
-    fill_box(10, 18, 8, 22, 8)
-    fill_box(10, 12, 10, 20, 9)
-    fill_box(8, 10, 12, 18, 7)
-    # Crimson star emblem on turret
-    fill_box(13, 16, 13, 16, 12)
-    g[14][14] = 6
-    # Heavy Cannon barrel + muzzle flash
-    fill_box(12, 15, 20, 28, 7)
-    fill_box(12, 13, 20, 27, 9)
-    fill_box(11, 16, 27, 29, 5)
-    fill_box(12, 15, 28, 29, 15)
+                grid[y][x] = int(q_px[x, y]) + 1  # 1..13 strictly!
 
     px_data = bytearray()
     for y in range(31, -1, -1):
         for x in range(0, 32, 2):
-            px_data.append(((g[y][x] & 0xF) << 4) | (g[y][x + 1] & 0xF))
-    pal_data = b"".join(struct.pack("<BBBB", b, gr, r, 0) for (r, gr, b) in PAL)
+            px_data.append(((grid[y][x] & 0xF) << 4) | (grid[y][x + 1] & 0xF))
+    pal_data = b"".join(struct.pack("<BBBB", b, gr, r, 0) for (r, gr, b) in pal)
     off = 14 + 40 + len(pal_data)
     hdr = struct.pack("<2sIHHI", b"BM", off + len(px_data), 0, 0, off)
-    info = struct.pack("<IIIHHIIIIII", 40, 32, 32, 1, 4, 0, len(px_data), 2835, 2835, 16, 16)
+    info = struct.pack("<IIIHHIIIIII", 40, 32, 32, 1, 4, 0, len(px_data), 2835, 2835, len(pal), len(pal))
     with open("icon.bmp", "wb") as f:
         f.write(hdr + info + pal_data + px_data)
 
+def make_seamless_tile(im, tw, th):
+    """Resizes an illustrated background slice to (tw, th) and cross-fades edges for seamless scrolling."""
+    src = im.convert("RGB").resize((tw, th), Image.Resampling.LANCZOS)
+    blend_w = min(20, tw // 8)
+    out = src.copy()
+    sp = src.load()
+    op = out.load()
+    for y in range(th):
+        for i in range(blend_w):
+            t = i / float(blend_w)
+            lx = i
+            rx = tw - 1 - i
+            r1, g1, b1 = sp[lx, y]
+            r2, g2, b2 = sp[rx, y]
+            # Smoothly blend left & right borders toward their midpoint
+            mid_r = (r1 + r2) * 0.5
+            mid_g = (g1 + g2) * 0.5
+            mid_b = (b1 + b2) * 0.5
+            op[lx, y] = (int(mid_r * (1.0 - t) + r1 * t), int(mid_g * (1.0 - t) + g1 * t), int(mid_b * (1.0 - t) + b1 * t))
+            op[rx, y] = (int(mid_r * (1.0 - t) + r2 * t), int(mid_g * (1.0 - t) + g2 * t), int(mid_b * (1.0 - t) + b2 * t))
+    return out.convert("RGBA")
 
-
+def load_illustrated_bg(stem, mission_idx):
+    """Loads a real Nano Banana illustrated 16:9 background and slices seamless sky (256x128) + ground (128x32)."""
+    for ext in ("", ".webp", ".png", ".jpg", ".jpeg"):
+        path = os.path.join(SPRITES_DIR, stem + ext)
+        if os.path.isfile(path):
+            full = Image.open(path).convert("RGB")
+            fw, fh = full.size
+            sky_crop = full.crop((0, 0, fw, int(fh * 0.80)))
+            gnd_crop = full.crop((0, int(fh * 0.80), fw, fh))
+            sky_im = make_seamless_tile(sky_crop, 256, 128)
+            gnd_im = make_seamless_tile(gnd_crop, 128, 32)
+            return sky_im, gnd_im, True
+    # Procedural fallback if background not uploaded
+    sky_fb, _ = paint_bg_layer(mission_idx, "sky")
+    gnd_fb, _ = paint_bg_layer(mission_idx, "gnd")
+    return sky_fb.resize((256, 128), Image.Resampling.LANCZOS), gnd_fb.resize((128, 32), Image.Resampling.LANCZOS), False
 
 def auto_extract_sprites_from_zips():
-    """Automatically finds any .zip in the repo and extracts sprite sheets into sprites/."""
+    """Automatically finds any .zip in the repo and extracts all sprite sheets & illustrated backgrounds into sprites/."""
     os.makedirs(SPRITES_DIR, exist_ok=True)
     extracted_total = 0
     zip_paths = []
@@ -1039,8 +1055,8 @@ def auto_extract_sprites_from_zips():
                     if not low.endswith((".png", ".webp", ".jpg", ".jpeg")):
                         continue
                     in_sprites_dir = ("/sprites/" in ("/" + norm))
-                    is_sheet_file = low.startswith("sheet_")
-                    if not (in_sprites_dir or is_sheet_file):
+                    is_asset_file = low.startswith(("sheet_", "bg0_", "bg1_", "bg2_"))
+                    if not (in_sprites_dir or is_asset_file):
                         continue
                     dst = os.path.join(SPRITES_DIR, base)
                     if not os.path.exists(dst):
@@ -1048,26 +1064,22 @@ def auto_extract_sprites_from_zips():
                             out_f.write(zf.read(name))
                         cnt += 1
                 if cnt > 0:
-                    print(f"[generate_assets] Auto-extracted {cnt} sprite sheets from {zp} -> {SPRITES_DIR}/")
+                    print(f"[generate_assets] Auto-extracted {cnt} assets from {zp} -> {SPRITES_DIR}/")
                     extracted_total += cnt
         except Exception as e:
             print(f"[generate_assets] Skipping zip {zp}: {e}")
     return extracted_total
 
 def main():
-    export_frames = ("--export-frames" in sys.argv)
     os.makedirs("source", exist_ok=True)
     os.makedirs(OUT_DIR, exist_ok=True)
     auto_extract_sprites_from_zips()
-    if export_frames:
-        os.makedirs("sprites_frames", exist_ok=True)
 
     gfx_items = []
     sheets_loaded = 0
-    def add(name, im, fmt, save_png=False):
+    bgs_loaded = 0
+    def add(name, im, fmt):
         gfx_items.append((name, im, fmt))
-        if export_frames and save_png:
-            im.save(os.path.join("sprites_frames", f"{name}.png"))
 
     def load_sheet(fn, tw=64, th=64, align="bottom", scale=0.94):
         nonlocal sheets_loaded
@@ -1079,96 +1091,111 @@ def main():
     # 1-3. HERO MARCO ROSSI (24 frames: 8 run + 8 combat + 8 extra grenade/diag/hurt/victory!)
     hr = load_sheet("sheet_hero_run", 64, 64, "bottom", 0.94)
     for f in range(8):
-        add(f"hero_run_{f}", hr[f] if hr else fit_canvas(paint_hero("run", f & 3), 64, 64), 3, save_png=(hr is not None))
+        add(f"hero_run_{f}", hr[f] if hr else fit_canvas(paint_hero("run", f & 3), 64, 64), 3)
 
     ha = load_sheet("sheet_hero_actions", 64, 64, "bottom", 0.94)
     ha_names = ["hero_idle_0", "hero_idle_1", "hero_up_0", "hero_up_1",
                 "hero_jump", "hero_fall", "hero_crouch", "hero_knife"]
     ha_fb    = ["idle", "idle", "up", "up", "jump", "jump", "crouch", "knife"]
     for i, nm in enumerate(ha_names):
-        add(nm, ha[i] if ha else fit_canvas(paint_hero(ha_fb[i], i & 1), 64, 64), 3, save_png=(ha is not None))
+        add(nm, ha[i] if ha else fit_canvas(paint_hero(ha_fb[i], i & 1), 64, 64), 3)
 
     hx = load_sheet("sheet_hero_extra", 64, 64, "bottom", 0.94)
     hx_names = ["hero_grenade_0", "hero_grenade_1", "hero_diag_up_0", "hero_diag_up_1",
                 "hero_hurt_0", "hero_hurt_1", "hero_victory_0", "hero_victory_1"]
     for i, nm in enumerate(hx_names):
-        add(nm, hx[i] if hx else fit_canvas(paint_hero("idle", 0), 64, 64), 3, save_png=(hx is not None))
+        add(nm, hx[i] if hx else fit_canvas(paint_hero("idle", 0), 64, 64), 3)
 
-    # 4-7. REBEL SOLDIERS (32 frames: Combat x8, Panic+Die x8, Camp Gags x8, Bazooka+Shield x8)
+    # 4-8. ALL REBEL SOLDIERS & 8 NEW ENEMY CLASSES (40 frames!)
     rc = load_sheet("sheet_rebel_combat", 64, 64, "bottom", 0.94)
     rc_names = ["rebel_run_0", "rebel_run_1", "rebel_run_2", "rebel_run_3",
                 "rebel_aim", "rebel_fire", "rebel_recoil", "rebel_reload"]
     for i, nm in enumerate(rc_names):
-        add(nm, rc[i] if rc else fit_canvas(paint_enemy("rifle", i & 1), 64, 64), 3, save_png=(rc is not None))
+        add(nm, rc[i] if rc else fit_canvas(paint_enemy("rifle", i & 1), 64, 64), 3)
 
     rk = load_sheet("sheet_rebel_comedy", 64, 64, "bottom", 0.92)
     rk_names = ["rebel_panic_0", "rebel_panic_1", "rebel_panic_2", "rebel_panic_3",
                 "rebel_die_0", "rebel_die_1", "rebel_die_2", "rebel_die_3"]
     for i, nm in enumerate(rk_names):
-        add(nm, rk[i] if rk else fit_canvas(paint_enemy("rifle", i & 1), 64, 64), 3, save_png=(rk is not None))
+        add(nm, rk[i] if rk else fit_canvas(paint_enemy("rifle", i & 1), 64, 64), 3)
 
     rg = load_sheet("sheet_rebel_idle_gags", 64, 64, "bottom", 0.92)
     rg_names = ["rebel_gag_sausage", "rebel_gag_coffee", "rebel_gag_sleep", "rebel_gag_laugh",
                 "rebel_gag_binoc", "rebel_gag_grenade", "rebel_gag_flag", "rebel_gag_salute"]
     for i, nm in enumerate(rg_names):
-        fb = rk[0] if rk else fit_canvas(paint_enemy("rifle", 0), 64, 64)
-        add(nm, rg[i] if rg else fb, 3, save_png=(rg is not None))
+        add(nm, rg[i] if rg else (rk[0] if rk else fit_canvas(paint_enemy("rifle", 0), 64, 64)), 3)
 
     rbs = load_sheet("sheet_rebel_bazooka_shield", 64, 64, "bottom", 0.94)
     rbs_names = ["bazooka_0", "bazooka_1", "bazooka_2", "bazooka_3",
                  "shield_0",  "shield_1",  "shield_2",  "shield_3"]
     for i, nm in enumerate(rbs_names):
-        fb = fit_canvas(paint_enemy("bazooka" if i < 4 else "shield", i & 1), 64, 64)
-        add(nm, rbs[i] if rbs else fb, 3, save_png=(rbs is not None))
+        add(nm, rbs[i] if rbs else fit_canvas(paint_enemy("bazooka" if i < 4 else "shield", i & 1), 64, 64), 3)
 
-    # 8. SV-001 METAL SLUG TANK (8 frames)
+    ne = load_sheet("sheet_new_enemies", 64, 64, "bottom", 0.94)
+    ne_names = ["enemy_grenadier", "enemy_flamer", "enemy_officer", "enemy_sniper",
+                "enemy_para", "enemy_jetpack", "enemy_mortar", "enemy_frogman"]
+    for i, nm in enumerate(ne_names):
+        add(nm, ne[i] if ne else fit_canvas(paint_enemy("rifle", i & 1), 64, 64), 3)
+
+    # 9-11. VEHICLES & RIDEABLE SLUGS (24 frames: SV-001 Tank + Halftrack + 8 NEW Vehicles/Slugs!)
     tk = load_sheet("sheet_tank", 64, 64, "bottom", 0.95)
     tk_names = ["slug_tank_0", "slug_tank_1", "slug_tank_2", "slug_tank_3",
                 "slug_tank_charge", "slug_tank_fire", "slug_tank_jump", "slug_tank_land"]
     for i, nm in enumerate(tk_names):
-        add(nm, tk[i] if tk else paint_metal_slug_tank(i & 1), 3, save_png=(tk is not None))
+        add(nm, tk[i] if tk else paint_metal_slug_tank(i & 1), 3)
 
-    # 9. REBEL ARMORED HALFTRACK (8 frames)
     ht = load_sheet("sheet_halftrack", 64, 64, "bottom", 0.95)
     ht_names = ["halftrack_0", "halftrack_1", "halftrack_2", "halftrack_3",
                 "halftrack_fire", "halftrack_panic", "halftrack_dmg", "halftrack_wreck"]
     for i, nm in enumerate(ht_names):
-        add(nm, ht[i] if ht else fit_canvas(paint_rebel_vehicle(i & 1), 64, 64, "bottom", 0.95), 3, save_png=(ht is not None))
+        add(nm, ht[i] if ht else fit_canvas(paint_rebel_vehicle(i & 1), 64, 64, "bottom", 0.95), 3)
 
-    # 10. POW PRISONER (8 rescue animation frames)
+    nv = load_sheet("sheet_new_vehicles", 64, 64, "bottom", 0.95)
+    nv_names = ["veh_chopper", "veh_jeep", "veh_biplane", "veh_drone",
+                "slug_camel", "slug_flyer", "veh_howitzer", "veh_bulldozer"]
+    for i, nm in enumerate(nv_names):
+        add(nm, nv[i] if nv else fit_canvas(paint_rebel_vehicle(i & 1), 64, 64, "bottom", 0.95), 3)
+
+    # 12. NEW BATTLEFIELD PROPS & COMICAL CREATURES (8 models!)
+    np_a = load_sheet("sheet_new_props_animals", 64, 64, "bottom", 0.94)
+    npa_names = ["prop_barrel", "prop_crates", "prop_trap", "prop_radio",
+                 "critter_dog", "critter_monkey", "critter_camel", "critter_spider"]
+    for i, nm in enumerate(npa_names):
+        add(nm, np_a[i] if np_a else fit_canvas(paint_destructible_structure(1, 0), 64, 64), 3)
+
+    # 13-15. POW PRISONER (8f) + DESTRUCTIBLE WATCHTOWER (8f) + CONCRETE BUNKER (8f)
     pw = load_sheet("sheet_pow", 64, 64, "bottom", 0.92)
     for f in range(8):
-        add(f"pow_{f}", pw[f] if pw else fit_canvas(paint_pow(1 if f >= 2 else 0), 64, 64), 3, save_png=(pw is not None))
+        add(f"pow_{f}", pw[f] if pw else fit_canvas(paint_pow(1 if f >= 2 else 0), 64, 64), 3)
 
-    # 11-12. DESTRUCTIBLE WATCHTOWER (8f) & CONCRETE BUNKER (8f)
     tw = load_sheet("sheet_tower", 64, 64, "bottom", 0.96)
     for f in range(8):
-        add(f"struct_tower_{f}", tw[f] if tw else paint_destructible_structure(0, f // 2), 3, save_png=(tw is not None))
+        add(f"struct_tower_{f}", tw[f] if tw else paint_destructible_structure(0, f // 2), 3)
 
     bk = load_sheet("sheet_bunker", 64, 64, "bottom", 0.96)
     for f in range(8):
-        add(f"struct_bunker_{f}", bk[f] if bk else paint_destructible_structure(1, f // 2), 3, save_png=(bk is not None))
+        add(f"struct_bunker_{f}", bk[f] if bk else paint_destructible_structure(1, f // 2), 3)
 
-    # 13-16. ALL 3 MULTI-PART TACTICAL BOSSES (32 frames!)
+    # 16-19. ALL 3 MULTI-PART TACTICAL BOSSES (32 frames!)
     bc = load_sheet("sheet_boss_crab_body", 64, 64, "bottom", 0.96)
     for f in range(8):
-        add(f"boss0_body_{f}", bc[f] if bc else paint_boss_part(0, 0, f >= 6), 3, save_png=(bc is not None))
+        add(f"boss0_body_{f}", bc[f] if bc else paint_boss_part(0, 0, f >= 6), 3)
 
     bw = load_sheet("sheet_boss_crab_weapons", 64, 64, "center", 0.94)
     bw_names = ["boss0_turret_0", "boss0_turret_1", "boss0_turret_2", "boss0_turret_3",
                 "boss0_pod_0",    "boss0_pod_1",    "boss0_pod_2",    "boss0_pod_3"]
     for i, nm in enumerate(bw_names):
-        add(nm, bw[i] if bw else paint_boss_part(0, 1 if i < 4 else 2, (i & 3) == 3), 3, save_png=(bw is not None))
+        add(nm, bw[i] if bw else paint_boss_part(0, 1 if i < 4 else 2, (i & 3) == 3), 3)
 
     bd = load_sheet("sheet_boss_dune_juggernaut", 64, 64, "bottom", 0.96)
     for f in range(8):
-        add(f"boss1_body_{f}", bd[f] if bd else paint_boss_part(1, 0, f >= 6), 3, save_png=(bd is not None))
+        add(f"boss1_body_{f}", bd[f] if bd else paint_boss_part(1, 0, f >= 6), 3)
 
     bv = load_sheet("sheet_boss_sky_valkyrie", 64, 64, "center", 0.95)
     for f in range(8):
-        add(f"boss2_body_{f}", bv[f] if bv else paint_boss_part(2, 0, f >= 6), 3, save_png=(bv is not None))
+        add(f"boss2_body_{f}", bv[f] if bv else paint_boss_part(2, 0, f >= 6), 3)
 
-    # 17. PICKUPS & BONUS ITEMS (8 frames @ 32x32 GL_RGB16)
+    # 20. PICKUPS & BONUS ITEMS (8 frames @ 32x32 GL_RGB16)
     pk = load_sheet("sheet_pickups_weapons", 32, 32, "center", 0.94)
     pk_defs = [
         ("pick_h", "H", (214,  52,  44, 255), (255, 220,  96, 255)),
@@ -1181,9 +1208,9 @@ def main():
         ("pick_chest", "G", (232, 186,  48, 255), (255, 245, 180, 255)),
     ]
     for i, (nm, ch, bgc, rimc) in enumerate(pk_defs):
-        add(nm, pk[i] if pk else fit_canvas(paint_pickup(ch, bgc, rimc), 32, 32, "center", 0.94), 3, save_png=(pk is not None))
+        add(nm, pk[i] if pk else fit_canvas(paint_pickup(ch, bgc, rimc), 32, 32, "center", 0.94), 3)
 
-    # 18. PROJECTILES & MUZZLE VFX (8 frames @ 32x32 GL_RGB16)
+    # 21. PROJECTILES & MUZZLE VFX (8 frames @ 32x32 GL_RGB16)
     pr = load_sheet("sheet_projectiles_vfx", 32, 32, "center", 0.94)
     pr_fb = paint_projectiles()
     pr_names = [
@@ -1197,39 +1224,41 @@ def main():
         ("vfx_spark",    "proj_enemy"),
     ]
     for i, (nm, fb_k) in enumerate(pr_names):
-        add(nm, pr[i] if pr else fit_canvas(pr_fb[fb_k][0], 32, 32, "center", 0.92), 3, save_png=(pr is not None))
+        add(nm, pr[i] if pr else fit_canvas(pr_fb[fb_k][0], 32, 32, "center", 0.92), 3)
 
-    # 19. ARCADE EXPLOSION (8 progressive frames @ 64x64 GL_RGB16)
+    # 22. ARCADE EXPLOSION (8 progressive frames @ 64x64 GL_RGB16)
     ex = load_sheet("sheet_explosion", 64, 64, "center", 0.96)
     for f in range(8):
-        add(f"vfx_exp_{f}", ex[f] if ex else fit_canvas(paint_explosion(min(f, 5)), 64, 64, "center", 0.95), 3, save_png=(ex is not None))
+        add(f"vfx_exp_{f}", ex[f] if ex else fit_canvas(paint_explosion(min(f, 5)), 64, 64, "center", 0.95), 3)
 
-    # 20-22. INDEPENDENT ARTICULATED MOVING PARTS (24 parts @ 32x32 GL_RGB16!)
+    # 23-25. REAL NANO BANANA ARTICULATED MOVING PARTS (24 parts @ 32x32 GL_RGB16!)
     pv = load_sheet("sheet_parts_vehicles", 32, 32, "center", 0.94)
     pv_names = ["part_tank_vulcan", "part_tank_wheel", "part_ht_wheel", "part_ht_gun",
                 "part_smoke_ring_0", "part_smoke_ring_1", "part_shell_casing", "part_headband_tail"]
     for i, nm in enumerate(pv_names):
-        add(nm, pv[i] if pv else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3, save_png=(pv is not None))
+        add(nm, pv[i] if pv else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3)
 
     pb = load_sheet("sheet_parts_bosses", 32, 32, "center", 0.94)
     pb_names = ["part_crab_claw_open", "part_crab_claw_shut", "part_boss_laser_0", "part_boss_laser_1",
                 "part_rotor_0", "part_rotor_1", "part_jet_flame_0", "part_general_chute"]
     for i, nm in enumerate(pb_names):
-        add(nm, pb[i] if pb else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3, save_png=(pb is not None))
+        add(nm, pb[i] if pb else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3)
 
     pwld = load_sheet("sheet_parts_world", 32, 32, "center", 0.94)
     pwld_names = ["part_flag_0", "part_flag_1", "part_coffee_mug", "part_debris_wood",
                   "part_debris_metal", "part_env_palm", "part_env_tumble", "part_env_radar"]
     for i, nm in enumerate(pwld_names):
-        add(nm, pwld[i] if pwld else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3, save_png=(pwld is not None))
+        add(nm, pwld[i] if pwld else Image.new("RGBA", (32, 32), (0, 0, 0, 0)), 3)
 
-    # 3 Mission Parallax Environments (Sky 128x128 + Mid 128x64 + Ground 64x32)
-    for m in range(3):
-        for layer in ("sky", "mid", "gnd"):
-            im, fmt = paint_bg_layer(m, layer)
-            add(f"bg{m}_{layer}", im, fmt)
+    # 3 REAL ILLUSTRATED NANO BANANA MISSION BACKGROUNDS (256x128 Seamless Panorama + 128x32 Ground!)
+    for m, stem in enumerate(("bg0_jungle", "bg1_desert", "bg2_fortress")):
+        sky_im, gnd_im, ok = load_illustrated_bg(stem, m)
+        if ok:
+            bgs_loaded += 1
+        add(f"bg{m}_sky", sky_im, 0)
+        add(f"bg{m}_gnd", gnd_im, 0)
 
-    # Main Menu Title Logo (2 halves of 128x64 A3I5)
+    # Main Menu Title Logo (2 halves of 128x64 A3I5, loaded only in ST_MENU!)
     logo_l, logo_r = paint_game_logo_banner()
     add("logo_left",  logo_l, 2)
     add("logo_right", logo_r, 2)
@@ -1283,7 +1312,7 @@ def main():
         fh.write(f"    SFX_COUNT = {len(sfx_names)}\n}};\n")
 
     build_ds_icon()
-    print(f"[generate_assets] Loaded {sheets_loaded}/22 HD 4x2 sheets | Total GFX: {len(gfx_items)} ({os.path.getsize(OUT_GFX)/1024:.1f} KB) | Audio: {len(sfx_names)} ({os.path.getsize(OUT_SFX)/1024:.1f} KB)")
+    print(f"[generate_assets] Loaded {sheets_loaded}/25 HD 4x2 sheets + {bgs_loaded}/3 HD backgrounds | Total GFX: {len(gfx_items)} ({os.path.getsize(OUT_GFX)/1024:.1f} KB) | Audio: {len(sfx_names)} ({os.path.getsize(OUT_SFX)/1024:.1f} KB)")
 
 if __name__ == "__main__":
     main()
