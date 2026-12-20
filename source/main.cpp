@@ -11,7 +11,7 @@
 static constexpr int SCR_W = 256;
 static constexpr int SCR_H = 192;
 static constexpr float GROUND_Y = 160.0f;
-static constexpr float WORLD_W  = 1680.0f;
+static constexpr float WORLD_W  = 1860.0f;
 static constexpr float BOSS_CAM_X = WORLD_W - (float)SCR_W;
 
 // Bottom Screen (Sub 2D Engine on VRAM_C) framebuffer
@@ -66,7 +66,7 @@ static void drawRect(u16* fb, int x, int y, int w, int h, u16 c) {
     fillRect(fb, x + w - 1, y, 1, h, c);
 }
 
-// Compact crisp 3x5 arcade bitmap font (both 2D Sub screen & 3D GPU atlas!)
+// Compact crisp 3x5 arcade bitmap font
 struct Glyph { char ch; uint16_t bits; };
 static const Glyph FONT_TABLE[] = {
     {'0',0x7B6F},{'1',0x2497},{'2',0x73E7},{'3',0x73CF},{'4',0x5BC9},
@@ -104,7 +104,7 @@ static void drawTextSub(int x, int y, const char* s, u16 c, int scale = 1) {
 }
 
 // =========================================================================
-// NITROFS GPU TEXTURE (RGB256 + A3I5 + 4bpp GL_RGB16!) & RETRO AUDIO ENGINE
+// NITROFS GPU TEXTURE ENGINE (256x128 ILLUSTRATED BGS + 200 GL_RGB16 SPRITES)
 // =========================================================================
 struct GfxEntry {
     uint32_t texOff;
@@ -120,7 +120,7 @@ static uint32_t gGfxCount = 0;
 static int gTexHandle[GFX_COUNT + 4];
 static uint32_t gUsedTexBytes = 0, gUsedPalBytes = 0;
 static int gFontTexId = -1;
-alignas(4) static uint8_t gTexStage[16384];
+alignas(4) static uint8_t gTexStage[32768]; // Supports full 256x128 RGB256 illustrated panoramas!
 alignas(4) static u16     gPalStage[256];
 
 static FILE* gSfxFile = nullptr;
@@ -263,26 +263,40 @@ static void setBgm(SfxId want) {
     }
 }
 
+// missionIdx = -1 for Main Menu (loads Title Logo); 0..2 for Missions 1..3 (loads ALL 200 sprites + mission BG + Boss!)
 static void loadMissionVRAM(int missionIdx) {
     glResetTextures();
     for (int i = 0; i < GFX_COUNT + 4; ++i) gTexHandle[i] = -1;
     gUsedTexBytes = 0; gUsedPalBytes = 0; gFontTexId = -1;
     uploadFontAtlas();
 
-    int m = (missionIdx < 0) ? 0 : (missionIdx % 3);
-    ensureTex((GfxId)(GFX_BG0_SKY + m * 3), true);
-    ensureTex((GfxId)(GFX_BG0_MID + m * 3), true);
-    ensureTex((GfxId)(GFX_BG0_GND + m * 3), true);
+    bool isMenu = (missionIdx < 0);
+    int m = isMenu ? 0 : (missionIdx % 3);
 
-    // Hero (16f), Rebels (32f), Tank (8f), Halftrack (8f), POW (8f), Structures (16f)
+    // 1. REAL Illustrated Nano Banana Panorama (256x128) + Seamless Ground (128x32)
+    ensureTex((GfxId)(GFX_BG0_SKY + m * 2), true);
+    ensureTex((GfxId)(GFX_BG0_GND + m * 2), true);
+
+    if (isMenu) {
+        ensureTex(GFX_LOGO_LEFT);
+        ensureTex(GFX_LOGO_RIGHT);
+        for (int id = GFX_HERO_RUN_0; id <= GFX_HERO_RUN_7; ++id) ensureTex((GfxId)id);
+        for (int id = GFX_REBEL_PANIC_0; id <= GFX_REBEL_PANIC_3; ++id) ensureTex((GfxId)id);
+        for (int id = GFX_SLUG_TANK_0; id <= GFX_SLUG_TANK_3; ++id) ensureTex((GfxId)id);
+        ensureTex(GFX_SLUG_CAMEL);
+        ensureTex(GFX_SLUG_FLYER);
+        ensureTex(GFX_PART_ENV_PALM);
+        return;
+    }
+
+    // 2. Hero (24f), ALL Rebels + 8 NEW Enemies (40f), Tank/Halftrack/8 NEW Vehicles+Slugs (24f),
+    //    8 NEW Props+Critters (8f), POW (8f), Watchtower (8f), Bunker (8f)
     for (int id = GFX_HERO_RUN_0; id <= GFX_STRUCT_BUNKER_7; ++id) ensureTex((GfxId)id);
 
-    // Pickups (8f), Projectiles/VFX (8f), Explosion (8f), ALL 24 Moving Parts, Title Logo
+    // 3. Pickups (8f), Projectiles/VFX (8f), Explosions (8f), ALL 24 REAL Nano Banana Moving Parts!
     for (int id = GFX_PICK_H; id <= GFX_PART_ENV_RADAR; ++id) ensureTex((GfxId)id);
-    ensureTex(GFX_LOGO_LEFT);
-    ensureTex(GFX_LOGO_RIGHT);
 
-    // Load current mission's boss + shared detachable weapon turrets/pods!
+    // 4. Active Mission's Multi-Part Tactical Boss + Detachable Turrets/Pods!
     for (int id = GFX_BOSS0_TURRET_0; id <= GFX_BOSS0_POD_3; ++id) ensureTex((GfxId)id);
     if (m == 0) {
         for (int id = GFX_BOSS0_BODY_0; id <= GFX_BOSS0_BODY_7; ++id) ensureTex((GfxId)id);
@@ -294,7 +308,7 @@ static void loadMissionVRAM(int missionIdx) {
 }
 
 // =========================================================================
-// 3D ORTHOGRAPHIC 2D SPRITE RENDERER (LOCKED 60 FPS ON DS MAIN GPU!)
+// 3D ORTHOGRAPHIC 2D SPRITE RENDERER (60 FPS HARDWARE-ROTATED PARTS!)
 // =========================================================================
 static inline void drawQuadColor(float x, float y, float w, float h, u8 r, u8 g, u8 b, int alpha = 31, int pid = 20, float z = 1.0f) {
     glPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE | POLY_ID(pid));
@@ -342,7 +356,6 @@ static inline void drawSprite(GfxId id, float x, float y, float w, float h,
     glTexCoord2t16(u0, v1); glVertex3v16(x0, y1, vz);
     glEnd();
 }
-
 
 static inline void drawSpriteRot(GfxId id, float cx, float cy, float w, float h, float rotDeg,
                                  bool flipX = false, u8 r = 255, u8 g = 255, u8 b = 255,
@@ -447,17 +460,32 @@ static void writeSave() {
 }
 
 // =========================================================================
-// METAL SLUG GAMEPLAY ENGINE (144-FRAME COMEDY & TACTICAL BOSS EDITION!)
+// METAL SLUG GAMEPLAY ENGINE (200 REAL NANO BANANA SPRITES + 20 UNIT TYPES!)
 // =========================================================================
 enum GameState { ST_MENU = 0, ST_PLAYING, ST_PAUSE, ST_MISSION_CLEAR, ST_GAME_OVER, ST_ALL_CLEAR };
 enum WeaponId  { WP_PISTOL = 0, WP_HMG, WP_SHOTGUN, WP_ROCKET, WP_FLAME };
-enum EnemyKind { EK_RIFLE = 0, EK_BAZOOKA, EK_SHIELD, EK_VEHICLE };
+enum EnemyKind {
+    EK_RIFLE = 0, EK_BAZOOKA, EK_SHIELD, EK_VEHICLE,
+    EK_GRENADIER, EK_FLAMER, EK_OFFICER, EK_SNIPER,
+    EK_PARA, EK_JETPACK, EK_MORTAR, EK_FROGMAN,
+    EK_CHOPPER, EK_JEEP, EK_BIPLANE, EK_DRONE,
+    EK_HOWITZER, EK_BULLDOZER, EK_DOG, EK_MONKEY, EK_SPIDER
+};
+enum SlugType { SLUG_TANK = 0, SLUG_CAMEL = 1, SLUG_FLYER = 2 };
 
 static const char* WEAPON_SHORT[5] = { "P", "H", "S", "R", "F" };
 static const char* WEAPON_NAME[5]  = { "PISTOL", "HEAVY MACHINE GUN!", "SHOTGUN!", "ROCKET LAUNCHER!", "FLAME SHOT!" };
 static const char* MISSION_NAME[3] = { "JUNGLE OUTPOST", "DESERT CONVOY", "STEEL FORTRESS" };
 static const char* BOSS_NAME[3]    = { "IRON CRAB MK-IV", "DUNE JUGGERNAUT", "SKY VALKYRIE" };
+static const char* SLUG_LABEL[3]   = { "SV-001 TANK", "CAMEL SLUG", "SLUG FLYER" };
 static const char* DIFF_LABEL[3]   = { "EASY", "NORMAL", "HARD" };
+
+static inline bool isAerialKind(EnemyKind k) {
+    return k == EK_PARA || k == EK_JETPACK || k == EK_CHOPPER || k == EK_BIPLANE || k == EK_DRONE;
+}
+static inline bool isHeavyVehKind(EnemyKind k) {
+    return k == EK_VEHICLE || k == EK_CHOPPER || k == EK_JEEP || k == EK_BIPLANE || k == EK_HOWITZER || k == EK_BULLDOZER;
+}
 
 struct Bullet {
     bool active, fromEnemy;
@@ -470,16 +498,12 @@ struct Bullet {
 struct Enemy {
     bool active;
     EnemyKind kind;
-    float x, y, vx, vy;
+    float x, y, vx, vy, baseY;
     int hp, maxHp, shootCd, animT, flashT;
     bool facingRight;
-    bool spotted;    // Plays camp comedy gag until hero gets close -> triggers PANIC!
-    int  gagKind;    // 0..7 (sausage, coffee, sleep, laugh, binoc, grenade, flag, salute)
-    int  panicT;     // 36..0: plays 4-frame helmet-popping panic animation
-    int  fireT;      // 20..0: plays fire -> recoil -> dizzy/reload
-    int  reloadT;    // 18..0: fumbling magazine reload
-    int  blockT;     // Shield sparks blocking bullets
-    int  deadT;      // 44..0: comical tumbling defeat / wrecked vehicle!
+    bool spotted;
+    int  gagKind;
+    int  panicT, fireT, reloadT, blockT, deadT;
 };
 
 struct Structure {
@@ -487,8 +511,15 @@ struct Structure {
     int  kind; // 0=Watchtower (8f), 1=Sandbag Bunker (8f)
     float x, y;
     int hp, maxHp, flashT, hitShakeT;
-    int dropKind; // 0..7 pickups!
+    int dropKind;
     bool dropped;
+};
+
+struct BattleProp {
+    bool active;
+    int  kind; // 0=Explosive Barrel, 1=Ammo Crates, 2=Tank Trap, 3=Radio Tower, 4=Ambient Desert Camel
+    float x, y;
+    int hp, flashT;
 };
 
 struct Pow {
@@ -500,7 +531,7 @@ struct Pow {
 
 struct Pickup {
     bool active;
-    int kind; // 0=H, 1=S, 2=R, 3=F, 4=Grenades, 5=Medkit, 6=Roast Turkey (+2HP), 7=Gold Chest (+1500)
+    int kind; // 0=H, 1=S, 2=R, 3=F, 4=Grenades, 5=Medkit, 6=Roast Turkey, 7=Gold Chest
     float x, y, vy;
     int life;
 };
@@ -509,11 +540,19 @@ struct Explosion {
     bool active;
     float x, y, size;
     int frame, tick;
-    bool isSpark; // true -> crisp impact spark VFX
+    bool isSpark;
 };
 
-struct SlugTank {
+struct MovingProp {
+    bool  active;
+    int   kind; // 0=shell, 1=smoke_ring, 2=coffee_mug, 3=wood, 4=gear, 5=general_chute
+    float x, y, vx, vy, rot, vrot, size;
+    int   life, maxLife;
+};
+
+struct SlugVehicle {
     bool active, occupied;
+    SlugType type;
     float x, y, vy;
     int hp, maxHp, flashT, cannonCd, fireCd, animT;
     int chargeT, recoilT, landT;
@@ -524,7 +563,7 @@ struct BossPart {
     bool alive;
     float offX, offY, w, h;
     int hp, maxHp, flashT, shootCd;
-    int fireT; // 24..0 -> charging/firing animation frames!
+    int fireT;
 };
 
 struct TacticalBoss {
@@ -532,30 +571,22 @@ struct TacticalBoss {
     float x, y, baseY;
     float phaseT;
     int defeatBoomT;
-    BossPart parts[3]; // 0=Core Body, 1=Upper Turret, 2=Lower Pod
+    BossPart parts[3];
 };
 
-static constexpr int MAX_BULLETS = 48;
-static constexpr int MAX_ENEMIES = 22;
+static constexpr int MAX_BULLETS = 52;
+static constexpr int MAX_ENEMIES = 24;
 static constexpr int MAX_STRUCTS = 6;
+static constexpr int MAX_PROPS   = 10;
 static constexpr int MAX_POWS    = 4;
 static constexpr int MAX_PICKUPS = 12;
 static constexpr int MAX_EXPS    = 24;
-
-struct MovingProp {
-    bool  active;
-    int   kind; // 0=shell, 1=smoke_ring, 2=coffee_mug, 3=wood, 4=gear, 5=general_chute
-    float x, y, vx, vy, rot, vrot, size;
-    int   life, maxLife;
-};
-static constexpr int MAX_MPROPS = 36;
-
+static constexpr int MAX_MPROPS  = 36;
 
 struct MetalSlugGame {
     GameState state = ST_MENU;
-    int mission = 0; // 0..2
+    int mission = 0;
     int menuSel = 0;
-    int pauseSel = 0;
     float menuScroll = 0.0f;
     uint32_t tick = 0;
 
@@ -572,15 +603,16 @@ struct MetalSlugGame {
     int score = 0, powsRescued = 0, enemiesKilled = 0;
     float camX = 0.0f, shakeMag = 0.0f;
     int bannerT = 0;
-    char bannerText[40];
+    char bannerText[44];
     int stateTimer = 0;
     int waveCursor = 0;
 
-    SlugTank tank;
+    SlugVehicle tank;
     TacticalBoss boss;
     Bullet bullets[MAX_BULLETS];
     Enemy enemies[MAX_ENEMIES];
     Structure structs[MAX_STRUCTS];
+    BattleProp props[MAX_PROPS];
     Pow pows[MAX_POWS];
     Pickup pickups[MAX_PICKUPS];
     Explosion exps[MAX_EXPS];
@@ -636,19 +668,28 @@ struct MetalSlugGame {
         for (int i = 0; i < MAX_ENEMIES; ++i) {
             if (!enemies[i].active) {
                 int diffHp = (gSave.difficulty == 2) ? 2 : 0;
-                int hp0 = (kind == EK_VEHICLE) ? (18 + mission * 5 + diffHp * 3)
-                        : (kind == EK_SHIELD)  ? (7 + mission * 2 + diffHp)
-                        : (kind == EK_BAZOOKA) ? (4 + mission + diffHp)
-                        : (3 + (mission > 0 ? 1 : 0) + (diffHp > 0 ? 1 : 0));
+                int hp0 = 3 + (mission > 0 ? 1 : 0) + (diffHp > 0 ? 1 : 0);
+                if (kind == EK_BULLDOZER) hp0 = 24 + mission * 5 + diffHp * 3;
+                else if (isHeavyVehKind(kind)) hp0 = 16 + mission * 4 + diffHp * 2;
+                else if (kind == EK_SHIELD || kind == EK_SPIDER || kind == EK_FLAMER) hp0 = 7 + mission * 2 + diffHp;
+                else if (kind == EK_BAZOOKA || kind == EK_MORTAR || kind == EK_OFFICER) hp0 = 5 + mission + diffHp;
+                else if (kind == EK_DOG || kind == EK_MONKEY) hp0 = 3 + diffHp;
+
+                float ey = GROUND_Y - 30.0f;
+                if (kind == EK_PARA) ey = 18.0f;
+                else if (kind == EK_CHOPPER) ey = 46.0f;
+                else if (kind == EK_BIPLANE) ey = 36.0f;
+                else if (kind == EK_JETPACK) ey = 72.0f;
+                else if (kind == EK_DRONE)   ey = 84.0f;
+
                 Enemy& e = enemies[i];
                 e.active = true; e.kind = kind;
-                e.x = x; e.y = GROUND_Y - 30.0f; e.vx = 0.0f; e.vy = 0.0f;
+                e.x = x; e.y = ey; e.baseY = ey; e.vx = 0.0f; e.vy = 0.0f;
                 e.hp = hp0; e.maxHp = hp0;
-                e.shootCd = 45 + rndInt(45);
+                e.shootCd = 42 + rndInt(44);
                 e.animT = rndInt(32); e.flashT = 0;
                 e.facingRight = false;
                 e.spotted = !startRelaxed || (kind != EK_RIFLE);
-                // Idle camp gags: sausage(0), coffee(1), sleep(2), laugh(3), binoc(4)
                 e.gagKind = rndInt(5);
                 e.panicT = 0; e.fireT = 0; e.reloadT = 0; e.blockT = 0; e.deadT = 0;
                 return;
@@ -659,17 +700,20 @@ struct MetalSlugGame {
     void killEnemyComical(Enemy& e) {
         if (e.deadT > 0) return;
         enemiesKilled++;
-        score += (e.kind == EK_VEHICLE) ? 850 : 250;
-        if (e.kind == EK_VEHICLE) {
-            e.deadT = 56;
-            spawnExp(e.x + 28.0f, e.y + 12.0f, 52.0f, true);
-            spawnPickup(e.x + 18.0f, GROUND_Y - 16.0f, rndInt(8));
+        bool heavy = isHeavyVehKind(e.kind) || e.kind == EK_DRONE || e.kind == EK_SPIDER;
+        score += heavy ? 850 : 250;
+        if (heavy) {
+            e.deadT = (e.kind == EK_VEHICLE) ? 56 : 16;
+            spawnExp(e.x + 26.0f, e.y + 14.0f, 54.0f, true);
+            for (int k = 0; k < 3; ++k)
+                spawnProp(4, e.x + 22.0f, e.y + 16.0f, (rndF()-0.5f)*3.6f, -3.4f-rndF()*2.0f, 14.0f, 18.0f, 55);
+            spawnPickup(e.x + 16.0f, GROUND_Y - 16.0f, rndInt(8));
         } else {
             e.deadT = 44;
             e.vx = (px < e.x) ? 1.85f : -1.85f;
             e.vy = -3.4f;
             spawnExp(e.x + 14.0f, e.y + 14.0f, 30.0f, false, true);
-            if (rndInt(100) < 26) spawnPickup(e.x + 8.0f, GROUND_Y - 16.0f, rndInt(8));
+            if (rndInt(100) < 28) spawnPickup(e.x + 8.0f, GROUND_Y - 16.0f, rndInt(8));
         }
     }
 
@@ -696,23 +740,33 @@ struct MetalSlugGame {
         std::memset(exps, 0, sizeof(exps));
         std::memset(mprops, 0, sizeof(mprops));
 
-        // 6 Destructible 8-Stage Structures (Watchtowers & Concrete Bunkers)
-        static const float SX[MAX_STRUCTS] = { 230.0f, 440.0f, 690.0f, 920.0f, 1140.0f, 1310.0f };
+        // 6 Destructible 8-Stage Watchtowers & Bunkers
+        static const float SX[MAX_STRUCTS] = { 240.0f, 470.0f, 740.0f, 1010.0f, 1260.0f, 1460.0f };
         for (int i = 0; i < MAX_STRUCTS; ++i) {
             int mhp = 16 + mission * 5;
             structs[i] = {true, (i & 1), SX[i], GROUND_Y - 60.0f, mhp, mhp, 0, 0, (i + mission) & 7, false};
         }
 
-        // 4 Captive POWs waiting to be freed (8-frame full rescue sequence!)
-        static const float PX[MAX_POWS] = { 315.0f, 610.0f, 1020.0f, 1260.0f };
+        // 10 Interactive Battlefield Props (Explosive Oil Barrels, Ammo Crates, Tank Traps, Radio Towers, Desert Camel!)
+        static const float BPX[MAX_PROPS] = { 170.0f, 345.0f, 520.0f, 665.0f, 835.0f, 955.0f, 1125.0f, 1210.0f, 1365.0f, 1520.0f };
+        for (int i = 0; i < MAX_PROPS; ++i) {
+            int pk = (i % 3 == 0) ? 0 : ((i % 3 == 1) ? 1 : ((i & 1) ? 2 : 3));
+            if (mission == 1 && i == 1) pk = 4; // Comical chewing desert camel!
+            props[i] = {true, pk, BPX[i], GROUND_Y - 34.0f, (pk == 0 ? 3 : 6), 0};
+        }
+
+        // 4 Captive POWs
+        static const float PX[MAX_POWS] = { 320.0f, 630.0f, 1080.0f, 1390.0f };
         for (int i = 0; i < MAX_POWS; ++i) {
             pows[i] = {true, false, PX[i], GROUND_Y - 30.0f, 0, i % 4, false};
         }
 
-        // Parked Drivable SV-001 Metal Slug Tank at x=520!
-        tank = {true, false, 520.0f, GROUND_Y - 52.0f, 0.0f, 4, 4, 0, 0, 0, 0, 0, 0, 0, true};
+        // Mission-Specific Iconic Rideable Metal Slug Mount!
+        // M0: SV-001 Tank | M1: Camel Slug | M2: Slug Flyer VTOL Jet!
+        SlugType st = (mission == 0) ? SLUG_TANK : ((mission == 1) ? SLUG_CAMEL : SLUG_FLYER);
+        tank = {true, false, st, 560.0f, GROUND_Y - 52.0f, 0.0f, 4, 4, 0, 0, 0, 0, 0, 0, 0, true};
 
-        // Multi-Part Tactical Boss waiting at the end of the warzone
+        // Multi-Part Tactical Boss
         int bScale = 1 + mission;
         int dAdd = (gSave.difficulty == 2) ? 18 : ((gSave.difficulty == 0) ? -10 : 0);
         boss.active = false; boss.triggered = false; boss.defeated = false;
@@ -724,12 +778,12 @@ struct MetalSlugGame {
         boss.parts[1] = {true,  8.0f, -10.0f, 52.0f, 44.0f, 26 + bScale * 12 + dAdd / 2, 26 + bScale * 12 + dAdd / 2, 0, 55, 0};
         boss.parts[2] = {true, -6.0f,  52.0f, 46.0f, 38.0f, 26 + bScale * 12 + dAdd / 2, 26 + bScale * 12 + dAdd / 2, 0, 85, 0};
 
-        // Initial welcoming squad (relaxing with camp gags until you approach!)
-        spawnEnemy(EK_RIFLE, 185.0f, true);
-        spawnEnemy(EK_RIFLE, 275.0f, true);
+        // Initial squad
+        spawnEnemy(EK_RIFLE, 195.0f, true);
+        spawnEnemy(mission == 0 ? EK_MONKEY : (mission == 1 ? EK_DOG : EK_SPIDER), 290.0f, false);
 
         state = ST_PLAYING;
-        char bbuf[40];
+        char bbuf[44];
         std::snprintf(bbuf, sizeof(bbuf), "MISSION %d: %s", mission + 1, MISSION_NAME[mission]);
         showBanner(bbuf, 130);
         setBgm(SFX_BGM_MISSION);
@@ -781,11 +835,11 @@ struct MetalSlugGame {
     void fireHeroWeapon() {
         if (tank.active && tank.occupied) {
             if (tank.fireCd > 0) return;
-            tank.fireCd = 5;
+            tank.fireCd = (tank.type == SLUG_FLYER) ? 4 : 5;
             float dir = tank.facingRight ? 1.0f : -1.0f;
             float bx = tank.x + (tank.facingRight ? 58.0f : 2.0f);
             float by = tank.y + 24.0f + (rndF() - 0.5f) * 3.0f;
-            float bvx = aimingUp ? (dir * 2.2f) : (dir * 5.6f);
+            float bvx = aimingUp ? (dir * 2.4f) : (dir * 5.8f);
             float bvy = aimingUp ? -5.0f : ((rndF() - 0.5f) * 0.4f);
             spawnBullet(false, 0, bx, by, bvx, bvy, 2, 55, !tank.facingRight);
             spawnProp(0, tank.x + 28.0f, tank.y + 18.0f, -dir * (1.2f + rndF()), -2.2f - rndF(), 8.0f, 16.0f, 42);
@@ -793,10 +847,9 @@ struct MetalSlugGame {
             return;
         }
 
-        // Authentic Metal Slug Close-Range Auto-Knife Slash!
         if (fireCd <= 0 && knifeT <= 0) {
             for (int i = 0; i < MAX_ENEMIES; ++i) {
-                if (!enemies[i].active || enemies[i].deadT > 0 || enemies[i].kind == EK_VEHICLE) continue;
+                if (!enemies[i].active || enemies[i].deadT > 0 || isHeavyVehKind(enemies[i].kind)) continue;
                 float dx = enemies[i].x - px;
                 float dy = fabsf(enemies[i].y - py);
                 bool inFront = facingRight ? (dx >= -6.0f && dx <= 32.0f) : (dx <= 6.0f && dx >= -32.0f);
@@ -870,7 +923,9 @@ struct MetalSlugGame {
             tank.chargeT = 6;
             tank.recoilT = 16;
             float dir = tank.facingRight ? 1.0f : -1.0f;
-            spawnBullet(false, 3, tank.x + (tank.facingRight ? 58.0f : 2.0f), tank.y + 18.0f, dir * 4.4f, -2.2f, 14, 75, !tank.facingRight);
+            float by = tank.y + (tank.type == SLUG_FLYER ? 36.0f : 18.0f);
+            float bvy = (tank.type == SLUG_FLYER) ? 1.8f : -2.2f;
+            spawnBullet(false, 3, tank.x + (tank.facingRight ? 54.0f : 6.0f), by, dir * 4.4f, bvy, 14, 75, !tank.facingRight);
             shakeMag = fmaxf(shakeMag, 3.2f);
             playSfx(SFX_SFX_ROCKET, 114);
             return;
@@ -896,11 +951,13 @@ struct MetalSlugGame {
             playSfx(SFX_SFX_JUMP, 96);
             showBanner("EJECTED FROM SLUG!", 65);
         } else {
-            if (fabsf((px + 14.0f) - (tank.x + 30.0f)) < 44.0f && fabsf(py - tank.y) < 44.0f) {
+            if (fabsf((px + 14.0f) - (tank.x + 30.0f)) < 46.0f && fabsf(py - tank.y) < 48.0f) {
                 tank.occupied = true;
                 invulnT = 24;
                 playSfx(SFX_SFX_PICKUP, 108);
-                showBanner("METAL SLUG SV-001 ONLINE!", 90);
+                char sb[44];
+                std::snprintf(sb, sizeof(sb), "%s ONLINE!", SLUG_LABEL[tank.type]);
+                showBanner(sb, 90);
             }
         }
     }
@@ -928,15 +985,28 @@ struct MetalSlugGame {
                     structs[i].hp = 0;
                     score += 500;
                     spawnExp(structs[i].x + 30.0f, structs[i].y + 26.0f, 54.0f, true);
-                    for (int dk = 0; dk < 4; ++dk) {
+                    for (int dk = 0; dk < 4; ++dk)
                         spawnProp((structs[i].kind == 0 && (dk & 1) == 0) ? 3 : 4,
                                   structs[i].x + 28.0f, structs[i].y + 24.0f,
                                   (rndF() - 0.5f) * 3.8f, -3.8f - rndF() * 2.2f, 15.0f, (rndF() - 0.5f) * 24.0f, 70);
-                    }
                     if (!structs[i].dropped) {
                         structs[i].dropped = true;
                         spawnPickup(structs[i].x + 24.0f, GROUND_Y - 18.0f, structs[i].dropKind);
                     }
+                }
+            }
+        }
+        // Chain-reaction explosive barrels!
+        for (int i = 0; i < MAX_PROPS; ++i) {
+            if (!props[i].active || props[i].kind == 4) continue;
+            float dx = (props[i].x + 16.0f) - cx;
+            float dy = (props[i].y + 16.0f) - cy;
+            if (dx * dx + dy * dy <= (radius + 16.0f) * (radius + 16.0f)) {
+                props[i].hp -= dmg;
+                if (props[i].hp <= 0) {
+                    props[i].active = false;
+                    spawnExp(props[i].x + 16.0f, props[i].y + 12.0f, props[i].kind == 0 ? 60.0f : 36.0f, true);
+                    if (props[i].kind == 1) spawnPickup(props[i].x + 8.0f, GROUND_Y - 16.0f, rndInt(8));
                 }
             }
         }
@@ -956,9 +1026,7 @@ struct MetalSlugGame {
     void damageBossPart(int pIdx, int rawDmg) {
         if (!boss.active || boss.defeated || !boss.parts[pIdx].alive) return;
         int eff = rawDmg;
-        if (pIdx == 0 && (boss.parts[1].alive || boss.parts[2].alive)) {
-            eff = (rawDmg + 1) / 2;
-        }
+        if (pIdx == 0 && (boss.parts[1].alive || boss.parts[2].alive)) eff = (rawDmg + 1) / 2;
         boss.parts[pIdx].hp -= eff;
         boss.parts[pIdx].flashT = 5;
         if (boss.parts[pIdx].hp <= 0) {
@@ -971,9 +1039,8 @@ struct MetalSlugGame {
                 boss.defeated = true;
                 boss.defeatBoomT = 120;
                 spawnProp(5, boss.x + 36.0f, boss.y + 8.0f, -0.45f, -2.2f, 34.0f, 0.0f, 220);
-                for (int dk = 0; dk < 5; ++dk) {
+                for (int dk = 0; dk < 5; ++dk)
                     spawnProp(4, boss.x + 28.0f, boss.y + 32.0f, (rndF()-0.5f)*4.2f, -4.0f-rndF()*2.0f, 15.0f, 20.0f, 80);
-                }
                 boss.parts[1].alive = false;
                 boss.parts[2].alive = false;
                 score += 4000 + mission * 1500;
@@ -985,6 +1052,37 @@ struct MetalSlugGame {
                 spawnPickup(boss.x - 45.0f, GROUND_Y - 20.0f, (pIdx == 1) ? 0 : 6);
                 showBanner(pIdx == 1 ? "TURRET SMASHED! CORE EXPOSED!" : "MISSILE POD DESTROYED!", 85);
             }
+        }
+    }
+
+    void spawnStagedWave(int w) {
+        float spX = camX + SCR_W + 18.0f;
+        if (spX > WORLD_W - 64.0f) spX = WORLD_W - 64.0f;
+
+        if (mission == 0) { // JUNGLE OUTPOST
+            if (w == 0) { spawnEnemy(EK_RIFLE, spX, true); spawnEnemy(EK_SNIPER, spX + 34.0f, false); }
+            else if (w == 1) { spawnEnemy(EK_GRENADIER, spX, false); spawnEnemy(EK_FROGMAN, spX + 30.0f, false); spawnEnemy(EK_PARA, camX + 185.0f, false); }
+            else if (w == 2) { spawnEnemy(EK_JEEP, spX + 10.0f, false); spawnEnemy(EK_MONKEY, spX + 48.0f, false); }
+            else if (w == 3) { spawnEnemy(EK_OFFICER, spX, false); spawnEnemy(EK_FLAMER, spX + 28.0f, false); spawnEnemy(EK_CHOPPER, spX + 20.0f, false); }
+            else if (w == 4) { spawnEnemy(EK_BAZOOKA, spX, false); spawnEnemy(EK_SHIELD, spX + 26.0f, false); spawnEnemy(EK_PARA, camX + 170.0f, false); }
+            else if (w == 5) { spawnEnemy(EK_VEHICLE, spX + 16.0f, false); spawnEnemy(EK_MORTAR, spX + 54.0f, false); }
+            else { spawnEnemy(EK_RIFLE, spX, true); spawnEnemy(EK_BIPLANE, spX + 24.0f, false); spawnEnemy(EK_DOG, spX + 42.0f, false); }
+        } else if (mission == 1) { // DESERT CONVOY
+            if (w == 0) { spawnEnemy(EK_RIFLE, spX, true); spawnEnemy(EK_GRENADIER, spX + 30.0f, false); }
+            else if (w == 1) { spawnEnemy(EK_JEEP, spX + 12.0f, false); spawnEnemy(EK_DOG, spX + 44.0f, false); }
+            else if (w == 2) { spawnEnemy(EK_BIPLANE, spX + 10.0f, false); spawnEnemy(EK_MORTAR, spX + 24.0f, false); spawnEnemy(EK_SNIPER, spX + 52.0f, false); }
+            else if (w == 3) { spawnEnemy(EK_HOWITZER, spX + 18.0f, false); spawnEnemy(EK_OFFICER, spX + 46.0f, false); spawnEnemy(EK_PARA, camX + 180.0f, false); }
+            else if (w == 4) { spawnEnemy(EK_BULLDOZER, spX + 16.0f, false); spawnEnemy(EK_BAZOOKA, spX + 58.0f, false); }
+            else if (w == 5) { spawnEnemy(EK_CHOPPER, spX + 10.0f, false); spawnEnemy(EK_FLAMER, spX + 26.0f, false); spawnEnemy(EK_SHIELD, spX + 48.0f, false); }
+            else { spawnEnemy(EK_VEHICLE, spX + 16.0f, false); spawnEnemy(EK_JETPACK, spX + 36.0f, false); }
+        } else { // STEEL FORTRESS
+            if (w == 0) { spawnEnemy(EK_SHIELD, spX, false); spawnEnemy(EK_DRONE, spX + 24.0f, false); }
+            else if (w == 1) { spawnEnemy(EK_JETPACK, spX, false); spawnEnemy(EK_SPIDER, spX + 28.0f, false); spawnEnemy(EK_FLAMER, spX + 52.0f, false); }
+            else if (w == 2) { spawnEnemy(EK_CHOPPER, spX + 10.0f, false); spawnEnemy(EK_BULLDOZER, spX + 24.0f, false); }
+            else if (w == 3) { spawnEnemy(EK_OFFICER, spX, false); spawnEnemy(EK_BAZOOKA, spX + 28.0f, false); spawnEnemy(EK_DRONE, spX + 42.0f, false); }
+            else if (w == 4) { spawnEnemy(EK_BIPLANE, spX + 12.0f, false); spawnEnemy(EK_HOWITZER, spX + 24.0f, false); spawnEnemy(EK_SPIDER, spX + 56.0f, false); }
+            else if (w == 5) { spawnEnemy(EK_JETPACK, spX, false); spawnEnemy(EK_VEHICLE, spX + 28.0f, false); spawnEnemy(EK_MORTAR, spX + 64.0f, false); }
+            else { spawnEnemy(EK_CHOPPER, spX + 12.0f, false); spawnEnemy(EK_SHIELD, spX + 24.0f, false); spawnEnemy(EK_FLAMER, spX + 48.0f, false); }
         }
     }
 
@@ -1011,7 +1109,7 @@ struct MetalSlugGame {
 
         crouching = (kh & KEY_DOWN) && onGround && !(tank.active && tank.occupied);
         aimingUp  = (kh & KEY_UP) != 0;
-        float moveSpd = (tank.active && tank.occupied) ? 2.15f : (crouching ? 0.95f : 2.10f);
+        float moveSpd = (tank.active && tank.occupied) ? (tank.type == SLUG_FLYER ? 2.45f : 2.20f) : (crouching ? 0.95f : 2.10f);
 
         vx = 0.0f;
         if (kh & KEY_LEFT)  { vx = -moveSpd; facingRight = false; }
@@ -1024,16 +1122,25 @@ struct MetalSlugGame {
             float minX = camX + 6.0f;
             float maxX = boss.triggered ? (WORLD_W - 115.0f) : (WORLD_W - 64.0f);
             tank.x = clampf(tank.x, minX, maxX);
-            if ((kd & KEY_A) && tank.y >= GROUND_Y - 53.0f) {
-                tank.vy = -4.9f;
-                playSfx(SFX_SFX_JUMP, 96);
-            }
-            tank.vy += 0.30f;
-            tank.y += tank.vy;
-            if (tank.y >= GROUND_Y - 52.0f) {
-                tank.y = GROUND_Y - 52.0f;
-                if (wasAir) tank.landT = 10;
-                tank.vy = 0.0f;
+
+            if (tank.type == SLUG_FLYER) {
+                // Slug Flyer VTOL Jet can hover & fly freely!
+                if (kh & KEY_A) tank.vy = clampf(tank.vy - 0.55f, -3.2f, 2.5f);
+                else tank.vy = clampf(tank.vy + 0.18f, -3.2f, 2.6f);
+                tank.y = clampf(tank.y + tank.vy, 22.0f, GROUND_Y - 52.0f);
+                if (tank.y >= GROUND_Y - 52.0f) tank.vy = 0.0f;
+            } else {
+                if ((kd & KEY_A) && tank.y >= GROUND_Y - 53.0f) {
+                    tank.vy = (tank.type == SLUG_CAMEL) ? -5.6f : -4.9f;
+                    playSfx(SFX_SFX_JUMP, 96);
+                }
+                tank.vy += 0.30f;
+                tank.y += tank.vy;
+                if (tank.y >= GROUND_Y - 52.0f) {
+                    tank.y = GROUND_Y - 52.0f;
+                    if (wasAir) tank.landT = 10;
+                    tank.vy = 0.0f;
+                }
             }
             if (fabsf(vx) > 0.1f) tank.animT++;
             px = tank.x + 14.0f;
@@ -1041,8 +1148,8 @@ struct MetalSlugGame {
             onGround = true;
 
             for (int i = 0; i < MAX_ENEMIES; ++i) {
-                if (!enemies[i].active || enemies[i].deadT > 0 || enemies[i].kind == EK_VEHICLE) continue;
-                if (fabsf((tank.x + 28.0f) - (enemies[i].x + 14.0f)) < 28.0f && fabsf(tank.y + 34.0f - (enemies[i].y + 18.0f)) < 22.0f) {
+                if (!enemies[i].active || enemies[i].deadT > 0 || isHeavyVehKind(enemies[i].kind)) continue;
+                if (fabsf((tank.x + 28.0f) - (enemies[i].x + 14.0f)) < 28.0f && fabsf(tank.y + 34.0f - (enemies[i].y + 18.0f)) < 24.0f) {
                     killEnemyComical(enemies[i]);
                     playSfx(SFX_SFX_HIT, 96);
                 }
@@ -1077,15 +1184,9 @@ struct MetalSlugGame {
         if (targetCam > camX) camX = targetCam;
         camX = clampf(camX, 0.0f, BOSS_CAM_X);
 
-        static const float WAVE_X[7] = { 160.0f, 340.0f, 540.0f, 760.0f, 960.0f, 1140.0f, 1280.0f };
+        static const float WAVE_X[7] = { 170.0f, 380.0f, 610.0f, 840.0f, 1080.0f, 1290.0f, 1460.0f };
         while (waveCursor < 7 && camX + 120.0f >= WAVE_X[waveCursor]) {
-            float spX = camX + SCR_W + 18.0f;
-            if (spX > WORLD_W - 64.0f) spX = WORLD_W - 64.0f;
-            int w = waveCursor;
-            spawnEnemy(EK_RIFLE, spX, true);
-            if (w >= 1) spawnEnemy((w & 1) ? EK_BAZOOKA : EK_SHIELD, spX + 30.0f, false);
-            if (w == 2 || w == 5) spawnEnemy(EK_VEHICLE, spX + 54.0f, false);
-            if (w >= 3 && gSave.difficulty >= 1) spawnEnemy(EK_RIFLE, spX + 46.0f, true);
+            spawnStagedWave(waveCursor);
             waveCursor++;
         }
 
@@ -1093,7 +1194,7 @@ struct MetalSlugGame {
             boss.triggered = true;
             boss.active = true;
             camX = BOSS_CAM_X;
-            char bb[40];
+            char bb[44];
             std::snprintf(bb, sizeof(bb), "WARNING! %s!", BOSS_NAME[mission]);
             showBanner(bb, 130);
             setBgm(SFX_BGM_BOSS);
@@ -1108,12 +1209,11 @@ struct MetalSlugGame {
             b.y += b.vy;
             b.life--;
 
-            // Comical grenade panic: nearby rifle rebels notice incoming grenade!
             if (!b.fromEnemy && b.kind == 3) {
                 for (int e = 0; e < MAX_ENEMIES; ++e) {
                     if (enemies[e].active && enemies[e].deadT == 0 && enemies[e].kind == EK_RIFLE &&
                         fabsf(enemies[e].x - b.x) < 42.0f) {
-                        enemies[e].gagKind = 5; // terrifying grenade at boots!
+                        enemies[e].gagKind = 5;
                         enemies[e].panicT = 20;
                     }
                 }
@@ -1122,10 +1222,10 @@ struct MetalSlugGame {
             if (b.y >= GROUND_Y - 6.0f) {
                 if (b.kind == 3) {
                     spawnExp(b.x, GROUND_Y - 12.0f, 48.0f, true);
-                    applySplashDamage(b.x, GROUND_Y - 12.0f, 40.0f, b.dmg);
+                    if (!b.fromEnemy) applySplashDamage(b.x, GROUND_Y - 12.0f, 40.0f, b.dmg);
                 } else if (b.kind == 1) {
                     spawnExp(b.x, GROUND_Y - 10.0f, 38.0f, true);
-                    applySplashDamage(b.x, GROUND_Y - 10.0f, 30.0f, b.dmg);
+                    if (!b.fromEnemy) applySplashDamage(b.x, GROUND_Y - 10.0f, 30.0f, b.dmg);
                 }
                 b.active = false;
                 continue;
@@ -1165,11 +1265,41 @@ struct MetalSlugGame {
             }
             if (hitSomething) continue;
 
+            // Hit Interactive Battlefield Props (Explosive Barrels, Crates, Tank Traps, Radio Towers!)
+            for (int pr = 0; pr < MAX_PROPS; ++pr) {
+                if (!props[pr].active || props[pr].kind == 4) continue;
+                if (fabsf(b.x - (props[pr].x + 18.0f)) < 18.0f && fabsf(b.y - (props[pr].y + 18.0f)) < 20.0f) {
+                    props[pr].hp -= b.dmg;
+                    props[pr].flashT = 5;
+                    spawnExp(b.x, b.y, 18.0f, false, true);
+                    if (props[pr].hp <= 0) {
+                        props[pr].active = false;
+                        score += 300;
+                        if (props[pr].kind == 0) { // Explosive Red Fuel Oil Barrel!
+                            spawnExp(props[pr].x + 18.0f, props[pr].y + 12.0f, 62.0f, true);
+                            applySplashDamage(props[pr].x + 18.0f, props[pr].y + 12.0f, 64.0f, 16);
+                            showBanner("FUEL BARREL BOOM!", 55);
+                        } else {
+                            spawnExp(props[pr].x + 18.0f, props[pr].y + 14.0f, 38.0f, true);
+                            for (int dk = 0; dk < 2; ++dk)
+                                spawnProp(props[pr].kind == 1 ? 3 : 4, props[pr].x + 16.0f, props[pr].y + 14.0f,
+                                          (rndF()-0.5f)*3.0f, -3.0f-rndF(), 13.0f, 16.0f, 50);
+                            if (props[pr].kind == 1 || props[pr].kind == 3)
+                                spawnPickup(props[pr].x + 12.0f, GROUND_Y - 16.0f, rndInt(8));
+                        }
+                    } else {
+                        playSfx(SFX_SFX_HIT, 74);
+                    }
+                    if (b.kind != 2 && b.kind != 4) { b.active = false; hitSomething = true; break; }
+                }
+            }
+            if (hitSomething) continue;
+
             // Hit Enemies
             for (int e = 0; e < MAX_ENEMIES; ++e) {
                 if (!enemies[e].active || enemies[e].deadT > 0) continue;
-                float ew = (enemies[e].kind == EK_VEHICLE) ? 30.0f : 14.0f;
-                float eh = 18.0f;
+                float ew = isHeavyVehKind(enemies[e].kind) ? 30.0f : 15.0f;
+                float eh = 19.0f;
                 float ex = enemies[e].x + ew;
                 float ey = enemies[e].y + 16.0f;
                 if (fabsf(b.x - ex) < ew + 4.0f && fabsf(b.y - ey) < eh + 4.0f) {
@@ -1246,7 +1376,7 @@ struct MetalSlugGame {
             }
         }
 
-        // Update Enemies AI + Slapstick Comedy States!
+        // Update ALL 20 Enemy Unit Classes + Slapstick Comedy States!
         for (int i = 0; i < MAX_ENEMIES; ++i) {
             if (!enemies[i].active) continue;
             Enemy& e = enemies[i];
@@ -1256,10 +1386,9 @@ struct MetalSlugGame {
             if (e.blockT > 0) e.blockT--;
             e.animT++;
 
-            // Comical tumble death / wrecked vehicle state
             if (e.deadT > 0) {
                 e.deadT--;
-                if (e.kind != EK_VEHICLE) {
+                if (!isHeavyVehKind(e.kind)) {
                     e.x += e.vx;
                     e.vx *= 0.94f;
                     e.vy += 0.26f;
@@ -1270,12 +1399,43 @@ struct MetalSlugGame {
                 continue;
             }
 
-            if (e.x > camX + SCR_W + 78.0f || e.x < camX - 48.0f) continue;
+            if (e.x > camX + SCR_W + 90.0f || e.x < camX - 60.0f) continue;
 
             float dx = px - e.x;
             float adx = fabsf(dx);
 
-            // Camp Gag -> Sudden Panic when Marco walks up!
+            // Aerial unit behaviors!
+            if (e.kind == EK_PARA) {
+                e.y += 0.72f;
+                e.x += fastSin((float)e.animT * 0.08f) * 0.55f;
+                if (e.y >= GROUND_Y - 30.0f) { e.y = GROUND_Y - 30.0f; e.kind = EK_RIFLE; e.spotted = true; }
+                continue;
+            }
+            if (e.kind == EK_BIPLANE) {
+                e.x -= 1.65f;
+                e.y = e.baseY + fastSin((float)e.animT * 0.09f) * 7.0f;
+                if (--e.shootCd <= 0) {
+                    e.shootCd = 65;
+                    spawnBullet(true, 3, e.x + 18.0f, e.y + 22.0f, -0.6f, 0.5f, 1, 95, true);
+                }
+                if (e.x < camX - 56.0f) e.active = false;
+                continue;
+            }
+            if (e.kind == EK_CHOPPER || e.kind == EK_JETPACK || e.kind == EK_DRONE) {
+                e.facingRight = (dx > 0.0f);
+                e.y = e.baseY + fastSin((float)e.animT * 0.07f) * 10.0f;
+                if (adx > 96.0f) e.x += (dx > 0.0f ? 0.75f : -0.75f);
+                if (--e.shootCd <= 0) {
+                    int baseCd = (gSave.difficulty == 0) ? 98 : ((gSave.difficulty == 2) ? 56 : 74);
+                    e.shootCd = baseCd + rndInt(30);
+                    float dlen = sqrtf(dx*dx + (py - e.y)*(py - e.y)); if (dlen < 1.0f) dlen = 1.0f;
+                    int bk = (e.kind == EK_CHOPPER) ? 1 : 5;
+                    spawnBullet(true, bk, e.x + 14.0f, e.y + 18.0f, (dx/dlen)*2.6f, ((py - e.y)/dlen)*2.6f, 1, 110, !e.facingRight);
+                }
+                continue;
+            }
+
+            // Camp gag -> Panic!
             if (!e.spotted) {
                 if (adx < 142.0f) {
                     e.spotted = true;
@@ -1284,50 +1444,57 @@ struct MetalSlugGame {
                 }
                 continue;
             }
-            if (e.panicT > 0) {
-                e.panicT--;
-                continue;
-            }
+            if (e.panicT > 0) { e.panicT--; continue; }
 
-            // If Marco drives the Metal Slug tank right up to a low-HP rifleman, he waves a white surrender flag!
             if (e.kind == EK_RIFLE && tank.active && tank.occupied && adx < 74.0f && e.hp <= 2) {
-                e.gagKind = (e.animT & 32) ? 6 : 7; // waving white flag or sweating salute!
+                e.gagKind = (e.animT & 32) ? 6 : 7;
                 continue;
             }
 
             e.facingRight = (dx > 0.0f);
-            float idealDist = (e.kind == EK_VEHICLE) ? 108.0f : ((e.kind == EK_SHIELD) ? 56.0f : 88.0f);
-            float spd = (e.kind == EK_VEHICLE) ? 0.55f : 0.72f;
-            if (e.fireT == 0 && e.reloadT == 0) {
+            float idealDist = (e.kind == EK_SNIPER || e.kind == EK_HOWITZER || e.kind == EK_MORTAR) ? 140.0f
+                            : (e.kind == EK_FLAMER || e.kind == EK_DOG) ? 46.0f
+                            : (isHeavyVehKind(e.kind) ? 105.0f : 86.0f);
+            float spd = (e.kind == EK_DOG || e.kind == EK_JEEP) ? 1.15f
+                      : (e.kind == EK_HOWITZER || e.kind == EK_SNIPER || e.kind == EK_MORTAR) ? 0.0f
+                      : (isHeavyVehKind(e.kind) ? 0.58f : 0.75f);
+
+            if (e.fireT == 0 && e.reloadT == 0 && spd > 0.0f) {
                 if (adx > idealDist) e.x += (dx > 0.0f ? spd : -spd);
                 else if (adx < idealDist - 24.0f && e.kind == EK_RIFLE) e.x += (dx > 0.0f ? -0.45f : 0.45f);
             }
 
-            if (--e.shootCd <= 0) {
+            // Guard dog dash bite!
+            if (e.kind == EK_DOG && adx < 24.0f && fabsf(py - e.y) < 20.0f) hurtHero(1);
+
+            if (e.kind != EK_DOG && --e.shootCd <= 0) {
                 int baseCd = (gSave.difficulty == 0) ? 105 : ((gSave.difficulty == 2) ? 58 : 78);
                 e.shootCd = baseCd + rndInt(45);
                 e.fireT = 22;
                 if (e.kind == EK_RIFLE && rndInt(100) < 35) e.reloadT = 40;
                 float dir = e.facingRight ? 1.0f : -1.0f;
-                if (e.kind == EK_VEHICLE) {
-                    spawnBullet(true, 3, e.x + 6.0f, e.y + 8.0f, dir * 2.5f, -2.1f, 1, 95, !e.facingRight);
+                if (e.kind == EK_VEHICLE || e.kind == EK_GRENADIER || e.kind == EK_MORTAR || e.kind == EK_HOWITZER) {
+                    spawnBullet(true, 3, e.x + 10.0f, e.y + 8.0f, dir * 2.5f, -2.5f, 1, 100, !e.facingRight);
                     playSfx(SFX_SFX_ROCKET, 76);
-                } else if (e.kind == EK_BAZOOKA) {
-                    spawnBullet(true, 1, e.x + 8.0f, e.y + 12.0f, dir * 2.3f, 0.0f, 1, 110, !e.facingRight);
+                } else if (e.kind == EK_BAZOOKA || e.kind == EK_BULLDOZER) {
+                    spawnBullet(true, 1, e.x + 8.0f, e.y + 12.0f, dir * 2.4f, 0.0f, 1, 110, !e.facingRight);
+                } else if (e.kind == EK_FLAMER) {
+                    spawnBullet(true, 2, e.x + 6.0f, e.y + 14.0f, dir * 2.1f, 0.0f, 1, 34, !e.facingRight);
+                } else if (e.kind == EK_SNIPER) {
+                    spawnBullet(true, 5, e.x + 10.0f, e.y + 16.0f, dir * 3.6f, 0.0f, 1, 100);
                 } else {
                     spawnBullet(true, 5, e.x + 12.0f, e.y + 14.0f, dir * 2.6f, 0.0f, 1, 100);
                 }
             }
         }
 
-        // Update Boss Multi-Part AI & Finale
+        // Update Boss Multi-Part AI
         if (boss.active) {
             if (boss.defeated) {
                 if (boss.defeatBoomT > 0) {
                     boss.defeatBoomT--;
-                    if ((boss.defeatBoomT % 11) == 0) {
+                    if ((boss.defeatBoomT % 11) == 0)
                         spawnExp(boss.x + (rndF() - 0.3f) * 76.0f, boss.y + rndF() * 74.0f, 50.0f, true);
-                    }
                     if (boss.defeatBoomT == 0) {
                         score += powsRescued * 1000;
                         if (score > gSave.bestScore) gSave.bestScore = score;
@@ -1339,9 +1506,7 @@ struct MetalSlugGame {
                 }
             } else {
                 boss.phaseT += 1.0f / 60.0f;
-                if (mission == 2) boss.y = boss.baseY + fastSin(boss.phaseT * 2.0f) * 18.0f;
-                else boss.y = boss.baseY + fastSin(boss.phaseT * 3.0f) * 2.5f;
-
+                boss.y = boss.baseY + fastSin(boss.phaseT * (mission == 2 ? 2.0f : 3.0f)) * (mission == 2 ? 18.0f : 2.5f);
                 int diffCd = (gSave.difficulty == 2) ? -14 : ((gSave.difficulty == 0) ? 18 : 0);
                 for (int p = 0; p < 3; ++p) {
                     if (!boss.parts[p].alive) continue;
@@ -1362,9 +1527,9 @@ struct MetalSlugGame {
                         } else {
                             bool enraged = (!boss.parts[1].alive && !boss.parts[2].alive);
                             boss.parts[p].shootCd = (enraged ? 48 : 96) + diffCd;
-                            float dx = (px + 12.0f) - ox, dy = (py + 12.0f) - oy;
-                            float d = sqrtf(dx * dx + dy * dy); if (d < 1.0f) d = 1.0f;
-                            spawnBullet(true, 5, ox, oy, (dx / d) * 3.0f, (dy / d) * 3.0f, 1, 120);
+                            float ddx = (px + 12.0f) - ox, ddy = (py + 12.0f) - oy;
+                            float d = sqrtf(ddx * ddx + ddy * ddy); if (d < 1.0f) d = 1.0f;
+                            spawnBullet(true, 5, ox, oy, (ddx / d) * 3.0f, (ddy / d) * 3.0f, 1, 120);
                             if (enraged) spawnBullet(true, 3, ox, oy, -3.2f, -2.6f, 1, 100, true);
                         }
                     }
@@ -1372,11 +1537,12 @@ struct MetalSlugGame {
             }
         }
 
-        // Update POWs (8-frame sequence: snap -> stretch -> pocket -> toss crate -> salute -> sprint!)
+        // Update Structures, Props, POWs & Pickups
         for (int i = 0; i < MAX_STRUCTS; ++i) {
             if (structs[i].flashT > 0) structs[i].flashT--;
             if (structs[i].hitShakeT > 0) structs[i].hitShakeT--;
         }
+        for (int i = 0; i < MAX_PROPS; ++i) if (props[i].flashT > 0) props[i].flashT--;
         for (int i = 0; i < MAX_POWS; ++i) {
             if (!pows[i].active) continue;
             if (pows[i].freed) {
@@ -1391,8 +1557,6 @@ struct MetalSlugGame {
                 }
             }
         }
-
-        // Update Pickups (all 8 types!)
         for (int i = 0; i < MAX_PICKUPS; ++i) {
             if (!pickups[i].active) continue;
             pickups[i].vy += 0.22f;
@@ -1418,35 +1582,30 @@ struct MetalSlugGame {
             }
         }
 
-
-        // Emit authentic Metal Slug exhaust smoke rings from SV-001 Tank, Halftracks & Bosses!
-        if (tank.active && (tick % 16) == 0) {
+        // Emit Exhaust Smoke Rings
+        if (tank.active && tank.type == SLUG_TANK && (tick % 16) == 0) {
             float sxp = tank.x + (tank.facingRight ? 4.0f : 60.0f);
             spawnProp(1, sxp, tank.y + 24.0f, tank.facingRight ? -0.55f : 0.55f, -0.55f, 13.0f, 2.5f, 42);
         }
         if ((tick % 22) == 0) {
             for (int i = 0; i < MAX_ENEMIES; ++i) {
-                if (enemies[i].active && enemies[i].deadT == 0 && enemies[i].kind == EK_VEHICLE &&
+                if (enemies[i].active && enemies[i].deadT == 0 && (enemies[i].kind == EK_VEHICLE || enemies[i].kind == EK_BULLDOZER) &&
                     enemies[i].x > camX - 40.0f && enemies[i].x < camX + SCR_W + 40.0f) {
                     spawnProp(1, enemies[i].x + 48.0f, enemies[i].y - 6.0f, 0.45f, -0.60f, 13.0f, -2.5f, 40);
                 }
             }
-            if (boss.active && !boss.defeated) {
+            if (boss.active && !boss.defeated)
                 spawnProp(1, boss.x + 70.0f, boss.y + 12.0f, 0.55f, -0.75f, 16.0f, 3.0f, 48);
-            }
         }
 
-        // Update MovingProp physics (shells, smoke rings, coffee mug, flying debris, parachute general!)
+        // Update MovingProp physics
         for (int i = 0; i < MAX_MPROPS; ++i) {
             if (!mprops[i].active) continue;
             MovingProp& mp = mprops[i];
             mp.life--;
             if (mp.life <= 0) { mp.active = false; continue; }
             if (mp.kind == 1) {
-                mp.x += mp.vx;
-                mp.y += mp.vy;
-                mp.size += 0.22f;
-                mp.rot += mp.vrot;
+                mp.x += mp.vx; mp.y += mp.vy; mp.size += 0.22f; mp.rot += mp.vrot;
             } else if (mp.kind == 5) {
                 if (mp.vy < 0.42f) mp.vy += 0.08f;
                 mp.x += mp.vx + fastSin((float)tick * 0.07f) * 0.55f;
@@ -1454,20 +1613,14 @@ struct MetalSlugGame {
                 mp.rot = fastSin((float)tick * 0.07f) * 14.0f;
                 if (mp.y >= GROUND_Y - 14.0f) { mp.y = GROUND_Y - 14.0f; mp.vy = 0.0f; mp.vx = 0.0f; }
             } else {
-                mp.vy += 0.24f;
-                mp.x += mp.vx;
-                mp.y += mp.vy;
-                mp.rot += mp.vrot;
+                mp.vy += 0.24f; mp.x += mp.vx; mp.y += mp.vy; mp.rot += mp.vrot;
                 if (mp.y >= GROUND_Y - 4.0f) {
-                    mp.y = GROUND_Y - 4.0f;
-                    mp.vy = -mp.vy * 0.42f;
-                    mp.vx *= 0.72f;
-                    mp.vrot *= 0.65f;
+                    mp.y = GROUND_Y - 4.0f; mp.vy = -mp.vy * 0.42f; mp.vx *= 0.72f; mp.vrot *= 0.65f;
                 }
             }
         }
 
-        // Update 8-Frame Explosions & Impact Sparks
+        // Update Explosions & Sparks
         for (int i = 0; i < MAX_EXPS; ++i) {
             if (!exps[i].active) continue;
             if (++exps[i].tick >= (exps[i].isSpark ? 2 : 3)) {
@@ -1479,7 +1632,7 @@ struct MetalSlugGame {
     }
 
     // =========================================================================
-    // TOP SCREEN 3D HARDWARE RENDERER (60 FPS 144-FRAME PARALLAX ACTION!)
+    // TOP SCREEN 3D HARDWARE RENDERER (REAL ILLUSTRATED BGS + 200 HD SPRITES!)
     // =========================================================================
     void renderTopScreen3D() {
         glClearColor(2, 4, 8, 31);
@@ -1494,37 +1647,36 @@ struct MetalSlugGame {
         float sy = (shakeMag > 0.1f) ? (fastCos(menuScroll * 21.0f + (float)runAnim) * shakeMag * 0.7f) : 0.0f;
         float cX = (state == ST_MENU) ? menuScroll : (camX + sx);
 
-        int m = mission % 3;
-        GfxId bgSky = (GfxId)(GFX_BG0_SKY + m * 3);
-        GfxId bgMid = (GfxId)(GFX_BG0_MID + m * 3);
-        GfxId bgGnd = (GfxId)(GFX_BG0_GND + m * 3);
+        int m = (state == ST_MENU) ? 0 : (mission % 3);
+        GfxId bgSky = (GfxId)(GFX_BG0_SKY + m * 2);
+        GfxId bgGnd = (GfxId)(GFX_BG0_GND + m * 2);
 
-        drawSprite(bgSky, 0.0f, sy, 256.0f, 160.0f, false, 255, 255, 255, 31, 0, 0.10f, (cX * 0.18f) / 128.0f, 2.0f);
-        drawSprite(bgMid, 0.0f, 96.0f + sy, 256.0f, 64.0f, false, 255, 255, 255, 31, 1, 0.25f, (cX * 0.48f) / 128.0f, 2.0f);
+        // Layer 0: REAL 16-Bit Illustrated Metal Slug Panorama (256x128 RGB256, 0.35x Parallax Scroll!)
+        drawSprite(bgSky, 0.0f, sy, 256.0f, 160.0f, false, 255, 255, 255, 31, 0, 0.10f, (cX * 0.35f) / 256.0f, 1.0f);
+        // Layer 1: REAL Illustrated Scrolling Road / Decking (128x32 RGB256, 1.0x Scroll!)
+        drawSprite(bgGnd, 0.0f, GROUND_Y + sy, 256.0f, 32.0f, false, 255, 255, 255, 31, 2, 0.40f, cX / 128.0f, 2.0f);
 
-        drawSprite(bgGnd, 0.0f, GROUND_Y + sy, 256.0f, 32.0f, false, 255, 255, 255, 31, 2, 0.40f, cX / 64.0f, 4.0f);
-
-        // Layer 2B: Living Animated Mission Environment Props (Moving Parts!)
+        // Layer 2: Living Animated Mission Props (REAL Nano Banana Palm / Tumbleweed / Radar!)
         if (m == 0) {
             for (int k = 0; k < 7; ++k) {
-                float px_e = 110.0f + k * 235.0f - cX * 0.68f;
+                float px_e = 110.0f + k * 255.0f - cX * 0.68f;
                 if (px_e > -48.0f && px_e < SCR_W + 48.0f) {
                     float sway = fastSin((float)tick * 0.045f + (float)k * 1.3f) * 8.0f;
-                    drawSpriteRot(GFX_PART_ENV_PALM, px_e, 106.0f + sy, 44.0f, 44.0f, sway, (k & 1) != 0, 255, 255, 255, 31, 3, 0.34f);
+                    drawSpriteRot(GFX_PART_ENV_PALM, px_e, 108.0f + sy, 46.0f, 46.0f, sway, (k & 1) != 0, 255, 255, 255, 31, 3, 0.34f);
                 }
             }
         } else if (m == 1) {
             for (int k = 0; k < 2; ++k) {
                 float tx_e = 280.0f - fmodf((float)tick * (1.2f + k * 0.4f) + k * 140.0f, 340.0f);
                 float ty_e = GROUND_Y - 12.0f - fabsf(fastSin((float)tick * 0.14f + k * 2.0f)) * 9.0f;
-                drawSpriteRot(GFX_PART_ENV_TUMBLE, tx_e, ty_e + sy, 22.0f, 22.0f, -(float)tick * 6.0f, false, 255, 255, 255, 29, 3, 0.55f);
+                drawSpriteRot(GFX_PART_ENV_TUMBLE, tx_e, ty_e + sy, 24.0f, 24.0f, -(float)tick * 6.0f, false, 255, 255, 255, 29, 3, 0.55f);
             }
         } else {
             for (int k = 0; k < 6; ++k) {
-                float rx_e = 140.0f + k * 250.0f - cX * 0.65f;
+                float rx_e = 140.0f + k * 260.0f - cX * 0.65f;
                 if (rx_e > -36.0f && rx_e < SCR_W + 36.0f) {
-                    float scan = fastSin((float)tick * 0.05f + k * 1.7f) * 32.0f;
-                    drawSpriteRot(GFX_PART_ENV_RADAR, rx_e, 108.0f + sy, 32.0f, 32.0f, scan, false, 255, 255, 255, 31, 3, 0.34f);
+                    float scan = fastSin((float)tick * 0.05f + k * 1.7f) * 28.0f;
+                    drawSpriteRot(GFX_PART_ENV_RADAR, rx_e, 110.0f + sy, 34.0f, 34.0f, scan, false, 255, 255, 255, 31, 3, 0.34f);
                 }
             }
         }
@@ -1536,6 +1688,7 @@ struct MetalSlugGame {
 
             int f4 = (((int)menuScroll) >> 2) & 3;
             int f8 = (((int)menuScroll) >> 2) & 7;
+            drawSprite(GFX_SLUG_FLYER, 14.0f, 82.0f + fastSin(menuScroll * 0.07f) * 5.0f, 48.0f, 40.0f, false, 255, 255, 255, 31, 11, 1.4f);
             drawSprite((GfxId)(GFX_SLUG_TANK_0 + f4), 26.0f, GROUND_Y - 56.0f, 66.0f, 62.0f, false, 255, 255, 255, 31, 12, 1.5f);
             drawSprite((GfxId)(GFX_HERO_RUN_0 + f8), 114.0f, GROUND_Y - 40.0f, 42.0f, 42.0f, false, 255, 255, 255, 31, 13, 1.6f);
             drawSprite((GfxId)(GFX_REBEL_PANIC_0 + f4), 184.0f, GROUND_Y - 40.0f, 42.0f, 42.0f, false, 255, 255, 255, 31, 14, 1.6f);
@@ -1545,7 +1698,7 @@ struct MetalSlugGame {
             return;
         }
 
-        // Layer 3: 8-Stage Destructible Watchtowers & Bunkers
+        // Layer 3: 8-Stage Destructible Structures + Fluttering Flags + Interactive Props!
         for (int i = 0; i < MAX_STRUCTS; ++i) {
             if (!structs[i].active) continue;
             float rx = structs[i].x - cX;
@@ -1554,7 +1707,7 @@ struct MetalSlugGame {
             if (structs[i].hp > 0) {
                 float frac = 1.0f - (float)structs[i].hp / (float)structs[i].maxHp;
                 st8 = clampi((int)(frac * 7.0f), 0, 6);
-                if (st8 == 0 && structs[i].hitShakeT > 0) st8 = 1; // coffee spill / bunker muzzle flash on first hit!
+                if (st8 == 0 && structs[i].hitShakeT > 0) st8 = 1;
             }
             GfxId gid = (GfxId)((structs[i].kind == 0 ? GFX_STRUCT_TOWER_0 : GFX_STRUCT_BUNKER_0) + st8);
             float sh = (structs[i].hitShakeT > 0) ? ((structs[i].hitShakeT & 1) ? 1.5f : -1.5f) : 0.0f;
@@ -1568,11 +1721,24 @@ struct MetalSlugGame {
                               22.0f, 22.0f, fw, false, 255, 255, 255, 31, 5, 0.84f);
             }
         }
+        for (int i = 0; i < MAX_PROPS; ++i) {
+            if (!props[i].active) continue;
+            float rx = props[i].x - cX;
+            if (rx < -46.0f || rx > SCR_W + 16.0f) continue;
+            GfxId pid = (props[i].kind == 0) ? GFX_PROP_BARREL
+                      : (props[i].kind == 1) ? GFX_PROP_CRATES
+                      : (props[i].kind == 2) ? GFX_PROP_TRAP
+                      : (props[i].kind == 3) ? GFX_PROP_RADIO
+                      :                        GFX_CRITTER_CAMEL;
+            bool fl = (props[i].flashT > 0);
+            float sz = (props[i].kind == 4) ? 46.0f : 36.0f;
+            float dy = (props[i].kind == 4) ? -10.0f : -2.0f;
+            drawSprite(pid, rx, props[i].y + dy + sy, sz, sz, false, 255, fl ? 120 : 255, fl ? 120 : 255, 31, 6, 0.88f);
+        }
 
-        // Layer 4: Multi-Part Tactical Bosses (Full 8-frame animations + detachable turrets!)
+        // Layer 4: Multi-Part Tactical Bosses + Articulated Moving Parts!
         if (boss.active) {
             float bx = boss.x - cX;
-            // Body frame selection (0..3 walk/hover, 4..5 attack, 6 damaged, 7 defeated surrender!)
             int bf = ((int)(boss.phaseT * 6.0f)) & 3;
             if (boss.defeated) bf = (boss.defeatBoomT > 40) ? 6 : 7;
             else if (boss.parts[0].hp < boss.parts[0].maxHp / 3) bf = 6;
@@ -1587,7 +1753,6 @@ struct MetalSlugGame {
                        boss.parts[0].w, boss.parts[0].h, false,
                        255, fl0 ? 130 : 255, fl0 ? 130 : 255, 31, 5, 0.90f);
 
-            // Detachable Upper Twin Turret & Lower Missile Pod (4 frames each!)
             for (int p = 1; p <= 2; ++p) {
                 int tf = 0;
                 if (!boss.parts[p].alive) tf = 3;
@@ -1595,19 +1760,14 @@ struct MetalSlugGame {
                 else if (boss.parts[p].fireT > 0) tf = 1;
                 GfxId pid = (p == 1) ? (GfxId)(GFX_BOSS0_TURRET_0 + tf) : (GfxId)(GFX_BOSS0_POD_0 + tf);
                 bool flp = (boss.parts[p].flashT > 0);
-                // Show turret/pod overlay prominently on Boss 0 (and as weak-point pods on Boss 1/2 while alive)
                 if (m == 0 || boss.parts[p].alive) {
                     drawSprite(pid, bx + boss.parts[p].offX, boss.y + boss.parts[p].offY + sy,
                                boss.parts[p].w, boss.parts[p].h, false,
                                255, flp ? 130 : 255, flp ? 130 : 255, 31, 5 + p, 0.96f + p * 0.04f);
                 }
             }
-        }
 
-
-        // Independent Articulated Boss Moving Parts!
-        if (boss.active && !boss.defeated) {
-            float bx = boss.x - cX;
+            if (!boss.defeated) {
                 if (m == 0) {
                     float clawAng = fastSin(boss.phaseT * 4.2f) * 16.0f - (boss.parts[0].fireT > 0 ? 14.0f : 0.0f);
                     bool clawOpen = (boss.parts[0].fireT > 0) || (((tick >> 4) & 1) == 0);
@@ -1629,8 +1789,9 @@ struct MetalSlugGame {
                     drawSprite(GFX_PART_JET_FLAME_0, bx + 80.0f, boss.y + 42.0f + sy, jfSc, 18.0f, false, 255, 255, 255, 29, 9, 1.02f);
                 }
             }
+        }
 
-        // Layer 5: POWs (8-frame rescue animation) & Pickups (8 types)
+        // Layer 5: POWs & Pickups
         for (int i = 0; i < MAX_POWS; ++i) {
             if (!pows[i].active) continue;
             float rx = pows[i].x - cX;
@@ -1648,7 +1809,7 @@ struct MetalSlugGame {
             drawSprite((GfxId)(GFX_PICK_H + (pickups[i].kind & 7)), rx, pickups[i].y + bob - 4.0f + sy, 22.0f, 22.0f, false, 255, 255, 255, 31, 9, 1.10f);
         }
 
-        // Layer 6: Enemies (40 distinct frames across Rifle/Comedy/Bazooka/Shield/Halftrack!)
+        // Layer 6: ALL 20 Enemy Unit Classes & Vehicles!
         for (int i = 0; i < MAX_ENEMIES; ++i) {
             if (!enemies[i].active) continue;
             const Enemy& e = enemies[i];
@@ -1657,6 +1818,7 @@ struct MetalSlugGame {
 
             GfxId gid = GFX_REBEL_RUN_0;
             float ew = 42.0f, eh = 42.0f, ox = -5.0f, oy = -10.0f;
+            float bobY = (!isAerialKind(e.kind) && e.deadT == 0 && ((e.animT >> 3) & 1)) ? -1.5f : 0.0f;
 
             if (e.kind == EK_VEHICLE) {
                 ew = 74.0f; eh = 50.0f; ox = -6.0f; oy = -18.0f;
@@ -1665,18 +1827,35 @@ struct MetalSlugGame {
                 else if (e.fireT > 10) gid = GFX_HALFTRACK_FIRE;
                 else if (e.flashT > 0) gid = GFX_HALFTRACK_PANIC;
                 else                   gid = (GfxId)(GFX_HALFTRACK_0 + ((e.animT >> 2) & 3));
-            } else if (e.kind == EK_BAZOOKA) {
+            } else if (e.kind == EK_CHOPPER)   { gid = GFX_VEH_CHOPPER;  ew = 64.0f; eh = 46.0f; ox = -8.0f; oy = -8.0f; }
+            else if (e.kind == EK_JEEP)        { gid = GFX_VEH_JEEP;     ew = 58.0f; eh = 46.0f; ox = -6.0f; oy = -14.0f; }
+            else if (e.kind == EK_BIPLANE)     { gid = GFX_VEH_BIPLANE;  ew = 58.0f; eh = 42.0f; ox = -8.0f; oy = -6.0f; }
+            else if (e.kind == EK_DRONE)       { gid = GFX_VEH_DRONE;    ew = 38.0f; eh = 38.0f; ox = -4.0f; oy = -4.0f; }
+            else if (e.kind == EK_HOWITZER)    { gid = GFX_VEH_HOWITZER; ew = 56.0f; eh = 46.0f; ox = -6.0f; oy = -14.0f; }
+            else if (e.kind == EK_BULLDOZER)   { gid = GFX_VEH_BULLDOZER; ew = 68.0f; eh = 52.0f; ox = -8.0f; oy = -20.0f; }
+            else if (e.kind == EK_GRENADIER)   { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_GRENADIER; }
+            else if (e.kind == EK_FLAMER)      { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_FLAMER; }
+            else if (e.kind == EK_OFFICER)     { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_OFFICER; }
+            else if (e.kind == EK_SNIPER)      { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_SNIPER; }
+            else if (e.kind == EK_PARA)        { gid = GFX_ENEMY_PARA; ew = 46.0f; eh = 48.0f; }
+            else if (e.kind == EK_JETPACK)     { gid = GFX_ENEMY_JETPACK; }
+            else if (e.kind == EK_MORTAR)      { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_MORTAR; }
+            else if (e.kind == EK_FROGMAN)     { gid = (e.deadT > 0) ? (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT)/11, 0, 3)) : GFX_ENEMY_FROGMAN; }
+            else if (e.kind == EK_DOG)         { gid = GFX_CRITTER_DOG; ew = 34.0f; eh = 34.0f; oy = -2.0f; }
+            else if (e.kind == EK_MONKEY)      { gid = GFX_CRITTER_MONKEY; ew = 36.0f; eh = 36.0f; oy = -4.0f; }
+            else if (e.kind == EK_SPIDER)      { gid = GFX_CRITTER_SPIDER; ew = 40.0f; eh = 40.0f; oy = -8.0f; }
+            else if (e.kind == EK_BAZOOKA) {
                 if (e.deadT > 0)       gid = (GfxId)(GFX_REBEL_DIE_0 + clampi((44 - e.deadT) / 11, 0, 3));
-                else if (e.fireT > 12) gid = GFX_BAZOOKA_2; // fiery backblast!
-                else if (e.fireT > 0)  gid = GFX_BAZOOKA_3; // soot-covered dizzy!
+                else if (e.fireT > 12) gid = GFX_BAZOOKA_2;
+                else if (e.fireT > 0)  gid = GFX_BAZOOKA_3;
                 else if (e.shootCd < 24) gid = GFX_BAZOOKA_1;
                 else                   gid = GFX_BAZOOKA_0;
             } else if (e.kind == EK_SHIELD) {
-                if (e.deadT > 0)       gid = GFX_SHIELD_3; // shield flying up!
-                else if (e.blockT > 0) gid = GFX_SHIELD_1; // sparks blocking!
-                else if (e.fireT > 0)  gid = GFX_SHIELD_2; // nervous peek!
+                if (e.deadT > 0)       gid = GFX_SHIELD_3;
+                else if (e.blockT > 0) gid = GFX_SHIELD_1;
+                else if (e.fireT > 0)  gid = GFX_SHIELD_2;
                 else                   gid = GFX_SHIELD_0;
-            } else { // EK_RIFLE — full 24-frame comedy & combat state machine!
+            } else {
                 if (e.deadT > 0)       gid = (GfxId)(GFX_REBEL_DIE_0   + clampi((44 - e.deadT) / 11, 0, 3));
                 else if (!e.spotted)   gid = (GfxId)(GFX_REBEL_GAG_SAUSAGE + (e.gagKind & 7));
                 else if (e.panicT > 0) gid = (e.gagKind == 5) ? GFX_REBEL_GAG_GRENADE
@@ -1692,39 +1871,66 @@ struct MetalSlugGame {
 
             bool fl = (e.flashT > 0);
             int alpha = (e.deadT > 0 && e.deadT < 12) ? ((e.deadT * 31) / 12) : 31;
-            drawSprite(gid, rx + ox, e.y + oy + sy, ew, eh, e.facingRight,
+            drawSprite(gid, rx + ox, e.y + oy + bobY + sy, ew, eh, e.facingRight,
                        255, fl ? 110 : 255, fl ? 110 : 255, alpha, 10 + (i & 3), 1.25f);
-            if (e.kind == EK_VEHICLE && e.deadT == 0) {
-                float wAng = -e.x * 7.5f;
-                drawSpriteRot(GFX_PART_HT_WHEEL, rx + 16.0f, e.y + 22.0f + sy, 18.0f, 18.0f, wAng, false, 255, 255, 255, 31, 13, 1.30f);
-                float aimDeg = clampf((py - e.y) * 0.25f, -22.0f, 16.0f);
-                drawSpriteRot(GFX_PART_HT_GUN, rx + 24.0f, e.y - 2.0f + sy, 24.0f, 20.0f, aimDeg, e.facingRight, 255, 255, 255, 31, 13, 1.32f);
+
+            // Moving Parts on Enemy Vehicles!
+            if (e.deadT == 0) {
+                if (e.kind == EK_VEHICLE || e.kind == EK_JEEP) {
+                    float wAng = -e.x * 7.5f;
+                    drawSpriteRot(GFX_PART_HT_WHEEL, rx + 16.0f, e.y + 22.0f + sy, 18.0f, 18.0f, wAng, false, 255, 255, 255, 31, 13, 1.30f);
+                    if (e.kind == EK_VEHICLE) {
+                        float aimDeg = clampf((py - e.y) * 0.25f, -22.0f, 16.0f);
+                        drawSpriteRot(GFX_PART_HT_GUN, rx + 24.0f, e.y - 2.0f + sy, 24.0f, 20.0f, aimDeg, e.facingRight, 255, 255, 255, 31, 13, 1.32f);
+                    }
+                } else if (e.kind == EK_CHOPPER) {
+                    GfxId rId = (GfxId)(GFX_PART_ROTOR_0 + ((tick >> 1) & 1));
+                    drawSprite(rId, rx + 4.0f, e.y - 10.0f + sy, 48.0f, 16.0f, false, 255, 255, 255, 29, 13, 1.32f);
+                }
             }
         }
 
-        // Layer 7: SV-001 Metal Slug Tank (8f) & Marco Hero Commando (16f)
+        // Layer 7: Rideable Metal Slug Mount (SV-001 Tank / Camel Slug / Slug Flyer!) & Hero Marco (24f!)
         if (tank.active) {
             float rx = tank.x - cX;
             if (rx > -74.0f && rx < SCR_W + 16.0f) {
-                GfxId tId = (GfxId)(GFX_SLUG_TANK_0 + ((tank.animT >> 2) & 3));
-                if (tank.recoilT > 6)      tId = GFX_SLUG_TANK_FIRE;
-                else if (tank.chargeT > 0) tId = GFX_SLUG_TANK_CHARGE;
-                else if (tank.y < GROUND_Y - 54.0f) tId = GFX_SLUG_TANK_JUMP;
-                else if (tank.landT > 0)   tId = GFX_SLUG_TANK_LAND;
-
                 bool fl = (tank.flashT > 0);
-                drawSprite(tId, rx - 2.0f, tank.y - 6.0f + sy, 68.0f, 64.0f,
-                           !tank.facingRight, 255, fl ? 130 : 255, fl ? 130 : 255, 31, 14, 1.40f);
-                float twAng = tank.x * 8.0f;
-                drawSpriteRot(GFX_PART_TANK_WHEEL, rx + 16.0f, tank.y + 44.0f + sy, 14.0f, 14.0f, twAng, false, 255, 255, 255, 31, 14, 1.44f);
-                drawSpriteRot(GFX_PART_TANK_WHEEL, rx + 48.0f, tank.y + 44.0f + sy, 14.0f, 14.0f, twAng, false, 255, 255, 255, 31, 14, 1.44f);
-                float vDeg = (tank.occupied && aimingUp) ? (tank.facingRight ? -48.0f : 48.0f)
-                           : (tank.occupied && tank.fireCd > 0 ? fastSin((float)tick * 1.4f) * 6.0f : 0.0f);
-                float vxOff = tank.facingRight ? 24.0f : 40.0f;
-                drawSpriteRot(GFX_PART_TANK_VULCAN, rx + vxOff, tank.y + 20.0f + sy, 24.0f, 24.0f, vDeg,
-                              !tank.facingRight, 255, 255, 255, 31, 15, 1.46f);
-                if (!tank.occupied && (((int)menuScroll >> 3) & 1) == 0 && fabsf(px - tank.x) < 90.0f) {
-                    drawTextTop(rx + 12.0f, tank.y - 10.0f, "L:ENTER!", 255, 232, 92, 1.0f, 2.8f);
+                if (tank.type == SLUG_TANK) {
+                    GfxId tId = (GfxId)(GFX_SLUG_TANK_0 + ((tank.animT >> 2) & 3));
+                    if (tank.recoilT > 6)      tId = GFX_SLUG_TANK_FIRE;
+                    else if (tank.chargeT > 0) tId = GFX_SLUG_TANK_CHARGE;
+                    else if (tank.y < GROUND_Y - 54.0f) tId = GFX_SLUG_TANK_JUMP;
+                    else if (tank.landT > 0)   tId = GFX_SLUG_TANK_LAND;
+
+                    drawSprite(tId, rx - 2.0f, tank.y - 6.0f + sy, 68.0f, 64.0f,
+                               !tank.facingRight, 255, fl ? 130 : 255, fl ? 130 : 255, 31, 14, 1.40f);
+                    float twAng = tank.x * 8.0f;
+                    drawSpriteRot(GFX_PART_TANK_WHEEL, rx + 16.0f, tank.y + 44.0f + sy, 14.0f, 14.0f, twAng, false, 255, 255, 255, 31, 14, 1.44f);
+                    drawSpriteRot(GFX_PART_TANK_WHEEL, rx + 48.0f, tank.y + 44.0f + sy, 14.0f, 14.0f, twAng, false, 255, 255, 255, 31, 14, 1.44f);
+                    float vDeg = (tank.occupied && aimingUp) ? (tank.facingRight ? -48.0f : 48.0f)
+                               : (tank.occupied && tank.fireCd > 0 ? fastSin((float)tick * 1.4f) * 6.0f : 0.0f);
+                    float vxOff = tank.facingRight ? 24.0f : 40.0f;
+                    drawSpriteRot(GFX_PART_TANK_VULCAN, rx + vxOff, tank.y + 20.0f + sy, 24.0f, 24.0f, vDeg,
+                                  !tank.facingRight, 255, 255, 255, 31, 15, 1.46f);
+                } else if (tank.type == SLUG_CAMEL) {
+                    float cb = (tank.occupied && fabsf(vx) > 0.1f) ? (fastSin((float)tick * 0.45f) * 3.0f) : 0.0f;
+                    drawSprite(GFX_SLUG_CAMEL, rx - 2.0f, tank.y - 8.0f + cb + sy, 66.0f, 64.0f,
+                               !tank.facingRight, 255, fl ? 130 : 255, fl ? 130 : 255, 31, 14, 1.40f);
+                    float vDeg = (tank.occupied && aimingUp) ? (tank.facingRight ? -42.0f : 42.0f) : 0.0f;
+                    drawSpriteRot(GFX_PART_TANK_VULCAN, rx + (tank.facingRight ? 30.0f : 34.0f), tank.y + 22.0f + cb + sy,
+                                  22.0f, 22.0f, vDeg, !tank.facingRight, 255, 255, 255, 31, 15, 1.46f);
+                } else { // SLUG_FLYER VTOL Jet!
+                    float fb = fastSin((float)tick * 0.18f) * 2.5f;
+                    drawSprite(GFX_SLUG_FLYER, rx - 2.0f, tank.y - 4.0f + fb + sy, 68.0f, 56.0f,
+                               !tank.facingRight, 255, fl ? 130 : 255, fl ? 130 : 255, 31, 14, 1.40f);
+                    if (tank.occupied) {
+                        float jx = rx + (tank.facingRight ? -10.0f : 60.0f);
+                        drawSprite(GFX_PART_JET_FLAME_0, jx, tank.y + 18.0f + fb + sy, 22.0f, 16.0f,
+                                   tank.facingRight, 255, 255, 255, 30, 15, 1.38f);
+                    }
+                }
+                if (!tank.occupied && (((int)menuScroll >> 3) & 1) == 0 && fabsf(px - tank.x) < 96.0f) {
+                    drawTextTop(rx + 8.0f, tank.y - 12.0f, "L:ENTER!", 255, 232, 92, 1.0f, 2.8f);
                 }
             }
         }
@@ -1741,6 +1947,7 @@ struct MetalSlugGame {
                                        hId = (shootAnimT > 0) ? GFX_HERO_DIAG_UP_1 : GFX_HERO_DIAG_UP_0;
             else if (aimingUp)         hId = (shootAnimT > 0) ? GFX_HERO_UP_1 : GFX_HERO_UP_0;
             else if (fabsf(vx) > 0.2f) hId = (GfxId)(GFX_HERO_RUN_0 + ((runAnim >> 2) & 7));
+
             float hbFlap = fastSin((float)tick * 0.35f) * (fabsf(vx) > 0.2f ? 14.0f : 6.0f) + vy * 2.5f;
             float hbX = px - cX + (facingRight ? 4.0f : 26.0f);
             float hbY = py + (crouching ? 8.0f : 1.0f) + sy;
@@ -1754,7 +1961,7 @@ struct MetalSlugGame {
             }
         }
 
-        // Layer 8: Projectiles & 8-Frame Explosions / Impact Sparks
+        // Layer 8: Projectiles, 8-Frame Explosions & Physics Debris!
         for (int i = 0; i < MAX_BULLETS; ++i) {
             if (!bullets[i].active) continue;
             float rx = bullets[i].x - cX;
@@ -1775,9 +1982,6 @@ struct MetalSlugGame {
             GfxId xid = exps[i].isSpark ? GFX_VFX_SPARK : (GfxId)(GFX_VFX_EXP_0 + clampi(exps[i].frame, 0, 7));
             drawSprite(xid, rx, ry, exps[i].size, exps[i].size, false, 255, 255, 255, 30, 20 + (i & 3), 2.10f);
         }
-
-
-        // Layer 8B: Hardware-Rotated Moving Parts & Physics Debris!
         for (int i = 0; i < MAX_MPROPS; ++i) {
             if (!mprops[i].active) continue;
             const MovingProp& mp = mprops[i];
@@ -1806,7 +2010,7 @@ struct MetalSlugGame {
         drawTextTop(182.0f, 4.0f, hudR, hp <= 1 ? 255 : 110, hp <= 1 ? 95 : 245, hp <= 1 ? 95 : 185, 1.0f, 3.10f);
 
         if (bannerT > 0) {
-            drawQuadColor(24.0f, 22.0f, 208.0f, 16.0f, 12, 22, 36, 26, 26, 2.95f);
+            drawQuadColor(20.0f, 22.0f, 216.0f, 16.0f, 12, 22, 36, 26, 26, 2.95f);
             int tl = (int)std::strlen(bannerText);
             float tx = 128.0f - (float)(tl * 2);
             drawTextTop(tx, 27.0f, bannerText, 255, 224, 86, 1.0f, 3.20f);
@@ -1864,7 +2068,9 @@ struct MetalSlugGame {
             }
 
             char st[56];
-            std::snprintf(st, sizeof(st), "BEST:%06d  POWS:%d  SAVE:%s", gSave.bestScore, gSave.totalPows, gFatOk ? "SD" : "RAM");
+            // Cast int32_t to int explicitly so ARM 32-bit GCC produces ZERO -Wformat warnings!
+            std::snprintf(st, sizeof(st), "BEST:%06d  POWS:%d  SAVE:%s",
+                          (int)gSave.bestScore, (int)gSave.totalPows, gFatOk ? "SD" : "RAM");
             fillRect(fbSub, 8, 166, 240, 20, rgb8(12, 24, 40));
             drawTextSub(14, 170, st, rgb8(135, 226, 255));
             drawTextSub(14, 179, "Y/B:FIRE  A:JUMP  X/R:GRENADE  L:SLUG", rgb8(195, 215, 232));
@@ -1931,7 +2137,7 @@ struct MetalSlugGame {
                 drawRect(fbSub, 136 + h * 16, 76, 13, 8, rgb8(140, 225, 250));
             }
             if (tank.active) {
-                drawTextSub(136, 90, "SLUG ARMOR:", rgb8(255, 224, 96));
+                drawTextSub(136, 90, SLUG_LABEL[tank.type], rgb8(255, 224, 96));
                 for (int h = 0; h < tank.maxHp; ++h) {
                     fillRect(fbSub, 136 + h * 20, 100, 17, 8, h < tank.hp ? rgb8(255, 192, 52) : rgb8(34, 34, 42));
                     drawRect(fbSub, 136 + h * 20, 100, 17, 8, rgb8(230, 186, 86));
@@ -1986,7 +2192,7 @@ int main() {
     swiWaitForVBlank();
     initSave();
     initNitroAssets();
-    loadMissionVRAM(0);
+    loadMissionVRAM(-1); // Load Title Menu VRAM (Logo + Jungle Panorama + Demo Sprites!)
     setBgm(SFX_BGM_MISSION);
 
     touchPosition touch;
@@ -2010,6 +2216,7 @@ int main() {
 
         if (G.state == ST_MENU) {
             G.menuScroll += 1.15f;
+            G.tick++;
             if (kd & KEY_UP)   { G.menuSel = (G.menuSel + 4) % 5; playSfx(SFX_SFX_JUMP, 74); }
             if (kd & KEY_DOWN) { G.menuSel = (G.menuSel + 1) % 5; playSfx(SFX_SFX_JUMP, 74); }
             auto activateMenu = [&](int idx) {
@@ -2056,7 +2263,7 @@ int main() {
             }
         } else if (G.state == ST_PAUSE) {
             if (kd & (KEY_START | KEY_A)) { G.state = ST_PLAYING; playSfx(SFX_SFX_JUMP, 80); }
-            else if (kd & KEY_B) { G.state = ST_MENU; loadMissionVRAM(0); setBgm(SFX_BGM_MISSION); }
+            else if (kd & KEY_B) { G.state = ST_MENU; loadMissionVRAM(-1); setBgm(SFX_BGM_MISSION); }
             else if (newTap) {
                 if (ty >= 140 && tx >= 188) G.state = ST_PLAYING;
                 else if (ty >= 140 && tx >= 128 && tx <= 184) { gAudioOn = !gAudioOn; writeSave(); }
@@ -2068,7 +2275,7 @@ int main() {
                     G.startMission(G.mission + 1, true);
                 } else {
                     G.state = ST_MENU;
-                    loadMissionVRAM(0);
+                    loadMissionVRAM(-1);
                     setBgm(SFX_BGM_MISSION);
                 }
             }
