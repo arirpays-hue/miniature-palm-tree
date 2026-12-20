@@ -79,7 +79,7 @@ jobs:
 
                       base = os.path.basename(norm)
                       low = base.lower()
-                      if norm.startswith("sprites/") or (low.startswith("sheet_") and low.endswith((".png", ".webp"))):
+                      if norm.startswith("sprites/") or (low.startswith(("sheet_", "bg0_", "bg1_", "bg2_")) and low.endswith((".png", ".webp", ".jpg", ".jpeg"))):
                           dst = os.path.join("sprites", base)
                           with open(dst, "wb") as f:
                               f.write(zf.read(name))
