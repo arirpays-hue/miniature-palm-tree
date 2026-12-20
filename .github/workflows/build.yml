@@ -1,0 +1,113 @@
+name: Build Metal Slug DS (BlocksDS + Auto-Unzip)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-nds:
+    runs-on: ubuntu-latest
+    container:
+      image: skylyrac/blocksds:slim-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python & Pillow (PNG + WebP)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3 python3-pil fonts-dejavu-core
+
+      - name: Auto-Extract Uploaded ZIP (Repo or Latest GitHub Release)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - << 'PY'
+          import os, glob, json, zipfile, urllib.request
+
+          zips = sorted(glob.glob("*.zip"))
+          # If no zip in repo root and sprites/ is missing, try downloading .zip from latest GitHub Release
+          if not zips and not os.path.isdir("sprites"):
+              repo = os.environ.get("GITHUB_REPOSITORY", "")
+              tok = os.environ.get("GITHUB_TOKEN", "")
+              if repo:
+                  try:
+                      req = urllib.request.Request(
+                          f"https://api.github.com/repos/{repo}/releases/latest",
+                          headers={"Authorization": f"Bearer {tok}", "User-Agent": "MetalSlugDS-Builder"}
+                      )
+                      with urllib.request.urlopen(req, timeout=20) as resp:
+                          rel = json.loads(resp.read().decode("utf-8"))
+                      for asset in rel.get("assets", []):
+                          if asset.get("name", "").lower().endswith(".zip"):
+                              dl_url = asset["browser_download_url"]
+                              dst_z = asset["name"]
+                              print(f"[auto-unzip] Downloading release asset: {dst_z}")
+                              dl_req = urllib.request.Request(
+                                  dl_url, headers={"Authorization": f"Bearer {tok}", "User-Agent": "MetalSlugDS-Builder"}
+                              )
+                              with urllib.request.urlopen(dl_req, timeout=60) as dr, open(dst_z, "wb") as f:
+                                  f.write(dr.read())
+                              zips.append(dst_z)
+                              break
+                  except Exception as e:
+                      print(f"[auto-unzip] No GitHub Release zip fetched ({e}); continuing.")
+
+          os.makedirs("sprites", exist_ok=True)
+          os.makedirs("source", exist_ok=True)
+
+          for zp in zips:
+              print(f"[auto-unzip] Scanning {zp}...")
+              sp_cnt = 0
+              code_cnt = 0
+              with zipfile.ZipFile(zp, "r") as zf:
+                  for name in zf.namelist():
+                      if name.endswith("/"):
+                          continue
+                      norm = name.replace("\\", "/").lstrip("./")
+                      # Strip optional single top-level wrapper folder if user zipped a folder
+                      parts = norm.split("/")
+                      if len(parts) >= 2 and parts[0] not in ("sprites", "source", ".github", "sprites_frames"):
+                          if parts[1] in ("sprites", "source", "Makefile", "generate_assets.py", "icon.bmp"):
+                              norm = "/".join(parts[1:])
+
+                      base = os.path.basename(norm)
+                      low = base.lower()
+                      if norm.startswith("sprites/") or (low.startswith("sheet_") and low.endswith((".png", ".webp"))):
+                          dst = os.path.join("sprites", base)
+                          with open(dst, "wb") as f:
+                              f.write(zf.read(name))
+                          sp_cnt += 1
+                      elif norm in ("Makefile", "generate_assets.py", "icon.bmp", "source/main.cpp", "source/ms_assets.h"):
+                          # Only extract code files if not already present in the repository!
+                          if not os.path.exists(norm):
+                              os.makedirs(os.path.dirname(norm) or ".", exist_ok=True)
+                              with open(norm, "wb") as f:
+                                  f.write(zf.read(name))
+                              code_cnt += 1
+              print(f"[auto-unzip] Extracted {sp_cnt} sprites and {code_cnt} missing code files from {zp}")
+          PY
+
+      - name: Generate HD Sprites, Moving Parts, Icon & Arcade Audio (NitroFS)
+        run: |
+          python3 generate_assets.py
+          ls -lh nitrofiles/ icon.bmp
+
+      - name: Build Nintendo DS ROM (BlocksDS)
+        run: |
+          make clean
+          make
+          ls -lh MetalSlugDS.nds
+
+      - name: Upload NDS ROM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetalSlugDS-ROM
+          path: MetalSlugDS.nds
+          retention-days: 30
